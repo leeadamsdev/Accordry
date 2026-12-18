@@ -1,12 +1,14 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-    Scans local API and proxy images without granting the scanner Docker access.
+    Scans the four stack images without granting the scanner Docker access.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $ApiImage,
-    [Parameter(Mandatory)][string] $ProxyImage
+    [Parameter(Mandatory)][string] $ProxyImage,
+    [Parameter(Mandatory)][string] $MigratorImage,
+    [Parameter(Mandatory)][string] $PostgresImage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,8 +69,8 @@ function Test-Image([string] $Name, [string] $Image) {
         throw "$Name scan returned no operating system inventory."
     }
 
-    if ($Name -eq 'API' -and 'dotnet-core' -notin $report.Results.Type) {
-        throw 'Trivy did not detect the API runtime.'
+    if ($Name -in 'API', 'Migrator' -and 'dotnet-core' -notin $report.Results.Type) {
+        throw "Trivy did not detect the .NET runtime in $Name."
     }
 
     Write-Host "$Name ($($report.Metadata.OS.Family)) - $($packages.Count) OS packages"
@@ -92,6 +94,8 @@ try {
     # Trivy writes progress to stderr. Keep it out of the thread job's error stream.
     docker @runtime $scanner @options --download-db-only 2>&1 | ForEach-Object { Write-Host $_ }
     $fixed = Test-Image 'API' $ApiImage
+    $fixed += Test-Image 'Migrator' $MigratorImage
+    $fixed += Test-Image 'PostgreSQL' $PostgresImage
     $fixed += Test-Image 'HAProxy' $ProxyImage
     if ($fixed) {
         throw "Found $fixed high or critical vulnerabilities with available fixes."

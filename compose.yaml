@@ -9,14 +9,66 @@ x-runtime: &runtime
     - /tmp:size=32m,mode=1777,nosuid,nodev,noexec
   stop_grace_period: 30s
 
+x-database: &database
+  Database__Host: postgres
+  Database__SslMode: Disable
+  Database__PasswordFile: /run/credentials/password
+
 services:
+  postgres:
+    build: ./infrastructure/postgres
+    networks: [database]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /run/postgresql:uid=70,gid=70,mode=0770,nosuid,nodev,noexec
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - api-password:/tmp/accordry-api
+      - migrator-password:/tmp/accordry-migrator
+    healthcheck:
+      # Only the final server accepts TCP after the initial provisioning scripts.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 5s
+      start_interval: 1s
+      start_period: 30s
+      timeout: 3s
+      retries: 6
+    stop_grace_period: 30s
+
+  migrator:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: migrator
+    networks: [database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *database
+      Database__PoolSize: "2"
+      Database__CommandTimeoutSeconds: "60"
+    volumes:
+      - migrator-password:/run/credentials:ro
+
   api:
     <<: *runtime
     build:
       context: .
-      dockerfile: backend/src/Accordry.Api/Dockerfile
+      dockerfile: backend/Dockerfile
+      target: api
     scale: 2
+    networks: [default, database]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+    volumes:
+      - api-password:/run/credentials:ro
     environment:
+      <<: *database
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "8080"
 
@@ -35,3 +87,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  pgdata:
+  api-password:
+  migrator-password:

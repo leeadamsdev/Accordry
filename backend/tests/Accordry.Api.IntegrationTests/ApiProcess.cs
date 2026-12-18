@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
+using Npgsql;
 
 namespace Accordry.Api.IntegrationTests;
 
@@ -8,7 +11,7 @@ internal sealed class ApiProcess : IAsyncDisposable
     private readonly Process _process;
     private Task _drainOutput = Task.CompletedTask;
 
-    public ApiProcess()
+    public ApiProcess(string? database = null)
     {
         var startInfo = new ProcessStartInfo("dotnet")
         {
@@ -29,6 +32,18 @@ internal sealed class ApiProcess : IAsyncDisposable
                 startInfo.Environment[key] = value;
             }
         }
+
+        // The fast suite runs with no database. Never inherit a developer's connection.
+        var connection = new NpgsqlConnectionStringBuilder(database ?? string.Empty);
+        startInfo.Environment["Database__Host"] = "127.0.0.1";
+        if (database is not null)
+        {
+            startInfo.Environment["Database__Name"] = connection.Database;
+        }
+
+        startInfo.Environment["Database__Port"] = database is null ? "1" : connection.Port.ToString(CultureInfo.InvariantCulture);
+        startInfo.Environment["Database__SslMode"] = "Disable";
+        startInfo.Environment["Database__Password"] = connection.Password ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
         _process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Could not start the API.");
