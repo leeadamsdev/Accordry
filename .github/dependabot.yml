@@ -2,7 +2,8 @@ version: 2
 updates:
   - package-ecosystem: docker
     directories:
-      - /backend/src/Accordry.Api
+      - /backend
+      - /infrastructure/postgres
       - /infrastructure/haproxy
     schedule:
       interval: weekly

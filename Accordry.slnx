@@ -2,8 +2,11 @@
   <Folder Name="/backend/" />
   <Folder Name="/backend/src/">
     <Project Path="backend/src/Accordry.Api/Accordry.Api.csproj" />
+    <Project Path="backend/src/Accordry.Migrator/Accordry.Migrator.csproj" />
+    <Project Path="backend/src/Accordry.Persistence/Accordry.Persistence.csproj" />
   </Folder>
   <Folder Name="/backend/tests/">
     <Project Path="backend/tests/Accordry.Api.IntegrationTests/Accordry.Api.IntegrationTests.csproj" />
+    <Project Path="backend/tests/Accordry.Persistence.IntegrationTests/Accordry.Persistence.IntegrationTests.csproj" />
   </Folder>
 </Solution>

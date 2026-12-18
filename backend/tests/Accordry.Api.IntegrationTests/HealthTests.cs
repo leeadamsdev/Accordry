@@ -26,9 +26,9 @@ public sealed class HealthTests
     }
 
     [Theory]
-    [InlineData("/health/live")]
-    [InlineData("/health/ready")]
-    public async Task HealthyHostRespondsWithoutCaching(string path)
+    [InlineData("/health/live", HttpStatusCode.OK, "Healthy")]
+    [InlineData("/health/ready", HttpStatusCode.ServiceUnavailable, "Unhealthy")]
+    public async Task DatabaseOutageAffectsOnlyReadiness(string path, HttpStatusCode status, string body)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -36,29 +36,13 @@ public sealed class HealthTests
         Uri address = await api.GetAddressAsync(timeout.Token);
         using HttpClient client = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
 
-        using HttpResponseMessage response = await GetHealthAsync(client, new Uri(address, path), timeout.Token);
+        using HttpResponseMessage response = await client.GetAsync(new Uri(address, path), timeout.Token);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("Healthy", await response.Content.ReadAsStringAsync(timeout.Token));
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal(body, await response.Content.ReadAsStringAsync(timeout.Token));
         Assert.True(response.Headers.CacheControl?.NoStore);
 
         using HttpResponseMessage post = await client.PostAsync(new Uri(address, path), null, timeout.Token);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, post.StatusCode);
-    }
-
-    private static async Task<HttpResponseMessage> GetHealthAsync(HttpClient client, Uri uri, CancellationToken token)
-    {
-        // Kestrel can announce its address before the host raises ApplicationStarted.
-        while (true)
-        {
-            HttpResponseMessage response = await client.GetAsync(uri, token);
-            if (uri.AbsolutePath != "/health/ready" || response.StatusCode != HttpStatusCode.ServiceUnavailable)
-            {
-                return response;
-            }
-
-            response.Dispose();
-            await Task.Delay(TimeSpan.FromMilliseconds(100), token);
-        }
     }
 }

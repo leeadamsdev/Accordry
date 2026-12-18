@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <ProjectReference Include="../Accordry.Persistence/Accordry.Persistence.csproj" />
     <InternalsVisibleTo Include="Accordry.Api.IntegrationTests" />
   </ItemGroup>
 </Project>

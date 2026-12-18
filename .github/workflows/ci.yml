@@ -63,8 +63,14 @@ jobs:
       - name: Check formatting
         run: dotnet format Accordry.slnx --verify-no-changes --no-restore
 
-      - name: Run backend tests
-        run: dotnet test --solution Accordry.slnx --configuration Release --no-build --minimum-expected-tests 5
+      - name: Check for missing migrations
+        run: |
+          dotnet tool restore
+          dotnet ef migrations has-pending-model-changes --configuration Release --no-build \
+            --project backend/src/Accordry.Persistence --startup-project backend/src/Accordry.Migrator
+
+      - name: Run API and PostgreSQL integration tests
+        run: dotnet test --solution Accordry.slnx --configuration Release --no-build --minimum-expected-tests 14
 
   containers:
     name: Containers
@@ -75,6 +81,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build, exercise failover and scan both images
+      - name: Verify recovery and scan all four images
         shell: pwsh
         run: ./scripts/Test-Containers.ps1 -Scan

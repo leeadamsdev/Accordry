@@ -1,0 +1,9 @@
+# Optional overlay for native API development. Only the local host can connect.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${ACCORDRY_DATABASE_PORT:-5432}:5432"
+
+networks:
+  database:
+    internal: false
