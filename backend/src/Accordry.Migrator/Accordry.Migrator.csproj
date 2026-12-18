@@ -5,7 +5,10 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="DistributedLock.Postgres" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="SqlParserCS" />
+    <InternalsVisibleTo Include="Accordry.Persistence.IntegrationTests" />
     <ProjectReference Include="../Accordry.Persistence/Accordry.Persistence.csproj" />
   </ItemGroup>
 </Project>

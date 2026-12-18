@@ -14,7 +14,7 @@ internal static class HealthEndpoints
             .Produces<string>(StatusCodes.Status200OK, "text/plain");
         health.MapGet("/ready", ReadinessAsync)
             .WithName("GetReadiness")
-            .WithSummary("Check that the host is running and can reach the expected database schema.")
+            .WithSummary("Check the running host, database access and shared Data Protection key ring.")
             .Produces<string>(StatusCodes.Status200OK, "text/plain")
             .Produces<string>(StatusCodes.Status503ServiceUnavailable, "text/plain");
     }

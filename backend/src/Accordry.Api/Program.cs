@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Cryptography.X509Certificates;
 using Accordry.Api;
 using Accordry.Api.Http;
 using Accordry.Api.Telemetry;
@@ -16,11 +17,15 @@ builder.Services.AddHealthChecks()
 
 // The SDK starts the entry point for metadata only. A normal host always requires credentials.
 bool generatingContract = Assembly.GetEntryAssembly()?.GetName().Name == "GetDocument.Insider";
+using X509Certificate2? certificate = generatingContract ? null
+    : KeyProtection.LoadCertificate(builder.Configuration["DataProtection:CertificatePath"]);
 await using NpgsqlDataSource? source = generatingContract ? null : await CreateDataSourceAsync(builder.Configuration);
-if (source is not null)
+if (source is not null && certificate is not null)
 {
     builder.Services.AddSingleton(source);
     builder.Services.AddDbContext<AccordryDbContext>(options => options.UseNpgsql(source));
+    builder.Services.AddAccountIdentity();
+    builder.Services.AddKeyProtection(certificate);
     builder.AddApiTelemetry();
 }
 

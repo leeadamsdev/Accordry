@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Accordry.Migrator;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
@@ -25,6 +26,10 @@ internal sealed class PostgresFixture : IAsyncDisposable
     public string ApiConnectionString { get; }
 
     public string MigratorConnectionString { get; }
+
+    public string CertificatePath { get; } = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pfx");
+
+    public KeyRingBootstrap Keys => KeyRingBootstrap.FromConfiguration(null, CertificatePath);
 
     public static async Task<PostgresFixture> StartAsync(CancellationToken token)
     {
@@ -83,7 +88,7 @@ internal sealed class PostgresFixture : IAsyncDisposable
     public AccordryDbContext CreateContext()
     {
         return new AccordryDbContext(new DbContextOptionsBuilder<AccordryDbContext>()
-            .UseNpgsql(MigratorConnectionString).Options);
+            .UseNpgsql(MigratorConnectionString).UseAsyncSeeding(RuntimePrivileges.ApplyAsync).Options);
     }
 
     public async Task<string> RestoreCopyAsync(CancellationToken token)
@@ -95,9 +100,16 @@ internal sealed class PostgresFixture : IAsyncDisposable
         return new NpgsqlConnectionStringBuilder(MigratorConnectionString) { Database = "restored" }.ConnectionString;
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        return _container.DisposeAsync();
+        try
+        {
+            await _container.DisposeAsync();
+        }
+        finally
+        {
+            File.Delete(CertificatePath);
+        }
     }
 
     private async Task RunAsync(string[] command, CancellationToken token)

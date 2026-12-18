@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Npgsql;
 
@@ -10,6 +11,7 @@ internal sealed class ApiProcess : IAsyncDisposable
 {
     private readonly Process _process;
     private readonly Action<string>? _onLog;
+    private readonly string? _temporaryCertificate;
     private Task _drainOutput = Task.CompletedTask;
 
     public ApiProcess(string? database = null, IReadOnlyDictionary<string, string>? environment = null, Action<string>? onLog = null)
@@ -55,8 +57,55 @@ internal sealed class ApiProcess : IAsyncDisposable
             }
         }
 
-        _process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Could not start the API.");
+        if (!startInfo.Environment.ContainsKey("DataProtection__CertificatePath"))
+        {
+            _temporaryCertificate = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pfx");
+            startInfo.Environment["DataProtection__CertificatePath"] = _temporaryCertificate;
+        }
+
+        _process = Start(startInfo);
+    }
+
+    private Process Start(ProcessStartInfo startInfo)
+    {
+        try
+        {
+            if (_temporaryCertificate is not null)
+            {
+                CreateTestCertificate(_temporaryCertificate);
+            }
+
+            return Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the API.");
+        }
+        catch
+        {
+            DeleteTestCertificate();
+            throw;
+        }
+    }
+
+    internal static void CreateTestCertificate(string path)
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=Test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddHours(1));
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        using var stream = new FileStream(path, options);
+        stream.Write(certificate.Export(X509ContentType.Pfx));
+    }
+
+    private void DeleteTestCertificate()
+    {
+        if (_temporaryCertificate is not null)
+        {
+            File.Delete(_temporaryCertificate);
+        }
     }
 
     public async Task<Uri> GetAddressAsync(CancellationToken cancellationToken)
@@ -90,6 +139,18 @@ internal sealed class ApiProcess : IAsyncDisposable
     }
 
     public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await StopAsync();
+        }
+        finally
+        {
+            DeleteTestCertificate();
+        }
+    }
+
+    private async Task StopAsync()
     {
         using (_process)
         using (_process.StandardOutput)

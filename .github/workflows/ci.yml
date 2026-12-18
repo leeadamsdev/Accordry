@@ -73,7 +73,7 @@ jobs:
             --project backend/src/Accordry.Persistence --startup-project backend/src/Accordry.Migrator
 
       - name: Run API and PostgreSQL integration tests
-        run: dotnet test --solution Accordry.slnx --configuration Release --no-build --minimum-expected-tests 42
+        run: dotnet test --solution Accordry.slnx --configuration Release --no-build --minimum-expected-tests 52
 
   containers:
     name: Containers
@@ -84,6 +84,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify recovery and scan all four images
+      - name: Verify isolation, recovery and scan stack images
         shell: pwsh
         run: ./scripts/Test-Containers.ps1 -Scan

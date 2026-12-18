@@ -31,7 +31,7 @@ public sealed class DatabaseSettingsTests
     {
         var settings = new DatabaseSettings { Host = "localhost", Password = "unused", ConnectTimeoutSeconds = configured };
         await using NpgsqlDataSource source = await settings.CreateDataSourceAsync(
-            DatabaseMigration.Owner, TestContext.Current.CancellationToken, maxConnectTimeoutSeconds: 20);
+            DatabaseSchema.Owner, TestContext.Current.CancellationToken, maxConnectTimeoutSeconds: 20);
 
         var connection = new NpgsqlConnectionStringBuilder(source.ConnectionString);
         Assert.Equal(expected, connection.Timeout);

@@ -1,13 +1,44 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Accordry.Persistence;
 
-public sealed class AccordryDbContext(DbContextOptions<AccordryDbContext> options) : DbContext(options)
+public sealed class AccordryDbContext(DbContextOptions<AccordryDbContext> options)
+    : IdentityUserContext<Account, Guid>(options), IDataProtectionKeyContext
 {
     public const string Schema = "accordry";
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
+    protected override void OnModelCreating(ModelBuilder builder)
     {
-        modelBuilder.HasDefaultSchema(Schema);
+        base.OnModelCreating(builder);
+        builder.HasDefaultSchema(Schema);
+        builder.Entity<Account>(account =>
+        {
+            account.ToTable("accounts");
+            account.Property(user => user.Email).IsRequired();
+            account.Property(user => user.NormalizedEmail).IsRequired();
+            account.Property(user => user.UserName).IsRequired();
+            account.Property(user => user.NormalizedUserName).IsRequired();
+            account.HasIndex(user => user.NormalizedEmail).IsUnique().HasDatabaseName("ux_accounts_normalized_email");
+            account.HasIndex(user => user.NormalizedUserName).HasDatabaseName("ux_accounts_normalized_user_name");
+        });
+        builder.Entity<IdentityUserClaim<Guid>>().ToTable("account_claims");
+        builder.Entity<IdentityUserLogin<Guid>>().ToTable("account_logins");
+        builder.Entity<IdentityUserToken<Guid>>().ToTable("account_tokens");
+        builder.Entity<DataProtectionKey>().ToTable("data_protection_keys");
+
+        foreach (IMutableEntityType entity in builder.Model.GetEntityTypes())
+        {
+            foreach (IMutableProperty property in entity.GetProperties())
+            {
+                property.SetColumnName(JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name));
+            }
+        }
     }
 }

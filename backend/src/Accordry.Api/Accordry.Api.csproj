@@ -15,5 +15,6 @@
   <ItemGroup>
     <ProjectReference Include="../Accordry.Persistence/Accordry.Persistence.csproj" />
     <InternalsVisibleTo Include="Accordry.Api.IntegrationTests" />
+    <InternalsVisibleTo Include="Accordry.Persistence.IntegrationTests" />
   </ItemGroup>
 </Project>
