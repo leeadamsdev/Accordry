@@ -50,9 +50,6 @@ public sealed class DatabaseHealthTests
         using HttpResponseMessage live = await client.GetAsync(new Uri(address, "/health/live"), token);
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
 
-        using HttpResponseMessage response = await client.GetAsync(new Uri(address, "/health/ready"), token);
-        Assert.Equal(ready ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Equal(ready ? "Healthy" : "Unhealthy", await response.Content.ReadAsStringAsync(token));
-        Assert.True(response.Headers.CacheControl?.NoStore);
+        await Readiness.AssertAsync(client, address, ready, token);
     }
 }

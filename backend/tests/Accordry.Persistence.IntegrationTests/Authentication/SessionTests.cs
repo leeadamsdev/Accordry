@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Accordry.Persistence.IntegrationTests.Health;
 using Xunit;
 using static Accordry.Persistence.IntegrationTests.Authentication.AuthHttp;
 
@@ -141,13 +142,13 @@ public sealed class SessionTests
         string csrf = await GetTokenAsync(anonymous, api.Second, token);
         await redis.Container.StopAsync(token);
         await AssertGetAsync(client, api.First, "/health/live", HttpStatusCode.OK, token);
-        await AssertGetAsync(client, api.Second, "/health/ready", HttpStatusCode.ServiceUnavailable, token);
+        await Readiness.AssertAsync(client, api.Second, false, token);
         await AssertGetAsync(client, api.First, "me", HttpStatusCode.ServiceUnavailable, token);
         await AssertWriteAsync(anonymous, api.Second, "login", csrf, HttpStatusCode.ServiceUnavailable, token, owner);
         await redis.Container.StartAsync(token);
         // Docker may allocate a different loopback port after a container restart.
         await api.ReplaceFirstAsync(token);
-        await AssertGetAsync(client, api.First, "/health/ready", HttpStatusCode.OK, token);
+        await Readiness.AssertAsync(client, api.First, true, token);
         using HttpClient replay = api.CreateClient();
         replay.DefaultRequestHeaders.Add("Cookie", cookie);
         await AssertGetAsync(replay, api.First, "me", HttpStatusCode.Unauthorized, token);

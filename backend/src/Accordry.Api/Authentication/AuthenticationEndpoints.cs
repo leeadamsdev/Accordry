@@ -4,6 +4,7 @@ using Accordry.Api.Http;
 using Accordry.Persistence.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Accordry.Api.Authentication;
 
@@ -51,7 +52,7 @@ internal static class AuthenticationEndpoints
         }
     }
 
-    private static CsrfToken GetToken(HttpContext context, IAntiforgery antiforgery)
+    private static CsrfToken GetToken(HttpContext context, [FromServices] IAntiforgery antiforgery)
     {
         string token = antiforgery.GetAndStoreTokens(context).RequestToken
             ?? throw new InvalidOperationException("Antiforgery token unavailable.");

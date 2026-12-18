@@ -14,7 +14,7 @@ internal static class BrowserAuthentication
     public const string AntiforgeryHeader = "X-CSRF-Token";
     public const string CookieName = "__Host-Accordry";
 
-    public static void AddBrowserAuthentication(this WebApplicationBuilder builder)
+    public static void AddBrowserAuthentication(this WebApplicationBuilder builder, bool generatingContract)
     {
         var settings = AuthSettings.Load(builder.Configuration);
         IServiceCollection services = builder.Services;
@@ -26,6 +26,12 @@ internal static class BrowserAuthentication
         services.AddScoped<AccountCredentials>();
         services.AddScoped<AuthenticationAudit>();
         services.AddScoped<SessionCookie>();
+
+        // OpenAPI needs service binding metadata, but starting cookie and antiforgery services loads a key ring.
+        if (generatingContract)
+        {
+            return;
+        }
 
         services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
         {
