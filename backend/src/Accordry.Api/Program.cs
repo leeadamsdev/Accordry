@@ -7,6 +7,7 @@ using Accordry.Api.Http;
 using Accordry.Api.Telemetry;
 using Accordry.Persistence;
 using Accordry.Persistence.DataProtection;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using StackExchange.Redis;
@@ -27,7 +28,11 @@ using X509Certificate2? certificate = generatingContract ? null
     : KeyProtection.LoadCertificate(builder.Configuration["DataProtection:CertificatePath"]);
 await using NpgsqlDataSource? source = generatingContract ? null : await CreateDataSourceAsync(builder.Configuration);
 await using ConnectionMultiplexer? redis = generatingContract ? null : await RedisSettings.ConnectAsync(builder.Configuration);
-if (source is not null && certificate is not null && redis is not null)
+if (generatingContract)
+{
+    builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+}
+else if (source is not null && certificate is not null && redis is not null)
 {
     builder.Services.AddSingleton(redis.GetDatabase());
     builder.Services.AddSingleton(source);
