@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Accordry.Persistence.Authentication;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -13,6 +14,12 @@ public sealed class AccordryDbContext(DbContextOptions<AccordryDbContext> option
     public const string Schema = "accordry";
 
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
+    // Stage the event alongside a database change, e.g. Identity's account creation.
+    public void AddAuthenticationEvent(string action, string outcome, Guid? accountId)
+    {
+        Add(new AuthenticationEvent(Guid.CreateVersion7(), DateTimeOffset.UtcNow, action, outcome, accountId));
+    }
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -32,6 +39,13 @@ public sealed class AccordryDbContext(DbContextOptions<AccordryDbContext> option
         builder.Entity<IdentityUserLogin<Guid>>().ToTable("account_logins");
         builder.Entity<IdentityUserToken<Guid>>().ToTable("account_tokens");
         builder.Entity<DataProtectionKey>().ToTable("data_protection_keys");
+        builder.Entity<AuthenticationEvent>(entry =>
+        {
+            entry.ToTable("authentication_events");
+            entry.Property(item => item.Id).ValueGeneratedNever();
+            entry.Property(item => item.Action).HasMaxLength(48);
+            entry.Property(item => item.Outcome).HasMaxLength(32);
+        });
 
         foreach (IMutableEntityType entity in builder.Model.GetEntityTypes())
         {

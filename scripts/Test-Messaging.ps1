@@ -31,14 +31,15 @@ function Get-HealthyContainer([string] $Service) {
     throw "$Service did not become healthy."
 }
 
-function Assert-Isolation($Container, [string] $Service, [string] $Volume) {
+function Assert-Isolation($Container, [string] $Service, [string] $Volume, [string[]] $Clients = @()) {
     $networkName = "${ProjectName}_$Service"
     $networks = @($Container.NetworkSettings.Networks.PSObject.Properties.Name)
     $network = (docker network inspect $networkName | ConvertFrom-Json)[0]
     $members = @($network.Containers.PSObject.Properties.Name)
+    $allowed = @($Container.Id) + $Clients
     if (!$network.Internal -or $networks.Count -ne 1 -or $networks[0] -ne $networkName -or
-        $members.Count -ne 1 -or $members[0] -ne $Container.Id) {
-        throw "Expected a dedicated internal network for $Service."
+        (Compare-Object $allowed $members)) {
+        throw "Unexpected membership or exposure of the $Service network."
     }
 
     $hostConfig = $Container.HostConfig
@@ -51,14 +52,16 @@ function Assert-Isolation($Container, [string] $Service, [string] $Volume) {
     $mounts = @($Container.Mounts | Where-Object Type -ne 'tmpfs')
     $owners = @(docker container ls -aq --no-trunc --filter "volume=${ProjectName}_$Volume")
     if ($mounts.Count -ne 1 -or $mounts[0].Name -ne "${ProjectName}_$Volume" -or
-        $owners.Count -ne 1 -or $owners[0] -ne $Container.Id) {
-        throw "Expected only $Service to mount its private volume."
+        !$mounts[0].RW -or (Compare-Object $allowed $owners)) {
+        throw "Unexpected mounts of the $Service volume."
     }
 }
 
 function Test-RedisAccess([string] $Id) {
     $probe = @'
 set -eu
+test "$(stat -c '%g:%a' /run/credentials)" = 1000:710
+test "$(stat -c '%g:%a' /run/credentials/password)" = 1000:640
 redis-cli ping | grep -q '^NOAUTH '
 REDISCLI_AUTH=invalid redis-cli --user accordry ping 2>/dev/null | grep -q '^NOAUTH '
 REDISCLI_AUTH="$(cat /run/credentials/password)"
@@ -66,10 +69,18 @@ export REDISCLI_AUTH
 redis-cli --user accordry ping | grep -qx PONG
 redis-cli --user accordry config get save | grep -q '^NOPERM '
 redis-cli --user accordry get outside-namespace | grep -q '^NOPERM '
-key="accordry:session:probe-$(cat /proc/sys/kernel/random/uuid)"
-redis-cli --user accordry set "$key" smoke EX 60 NX | grep -qx OK
-redis-cli --user accordry get "$key" | grep -qx smoke
-redis-cli --user accordry del "$key" | grep -qx 1
+redis-cli --user accordry eval 'return 1' 1 outside-namespace | grep -q '^NOPERM '
+id=$(cat /proc/sys/kernel/random/uuid)
+session="accordry:session:probe-$id"
+redis-cli --user accordry eval 'return redis.call("HSETEX", KEYS[1], "PX", 60000, "FIELDS", 2, "probe", 1, "other", 2)' 1 "$session" | grep -qx 1
+redis-cli --user accordry hget "$session" probe | grep -qx 1
+redis-cli --user accordry hdel "$session" probe | grep -qx 1
+redis-cli --user accordry --raw hgetall "$session" | grep -qx other
+redis-cli --user accordry unlink "$session" | grep -qx 1
+counter="accordry:limit:probe-$id"
+redis-cli --user accordry set "$counter" smoke EX 60 NX | grep -qx OK
+redis-cli --user accordry get "$counter" | grep -qx smoke
+redis-cli --user accordry del "$counter" | grep -qx 1
 '@
     docker exec $Id sh -c ($probe.Replace("`r", ''))
 }
@@ -102,9 +113,12 @@ done
     }
 }
 
+$replicas = @(docker @compose ps -q api)
+if ($replicas.Count -ne 2) { throw 'Expected two Redis clients.' }
+$clients = @(docker inspect --format '{{.Id}}' @replicas)
 $redis = Get-HealthyContainer redis
 $rabbit = Get-HealthyContainer rabbitmq
-Assert-Isolation $redis redis redis-password
+Assert-Isolation $redis redis redis-password $clients
 Assert-Isolation $rabbit rabbitmq rabbitmq-data
 Test-RedisAccess $redis.Id
 Test-RabbitAccess $rabbit.Id

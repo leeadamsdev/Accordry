@@ -1,6 +1,6 @@
-using System.Net;
 using Accordry.Api.IntegrationTests;
-using Accordry.Migrator;
+using Accordry.Migrator.Migrations;
+using Accordry.Persistence.IntegrationTests.Health;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -28,12 +28,12 @@ public sealed class RestoreTests
 
         // The original database is ready. Prove the API actually targets the separate copy.
         var runtime = new NpgsqlConnectionStringBuilder(fixture.ApiConnectionString) { Database = "restored" };
-        var settings = new Dictionary<string, string> { ["DataProtection__CertificatePath"] = fixture.CertificatePath };
+        await using RedisFixture redis = await RedisFixture.StartAsync(token);
+        Dictionary<string, string> settings = redis.ApiSettings(fixture.CertificatePath);
         await using var api = new ApiProcess(runtime.ConnectionString, settings);
-        var readiness = new Uri(await api.GetAddressAsync(token), "/health/ready");
+        Uri address = await api.GetAddressAsync(token);
         using HttpClient client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
-        using HttpResponseMessage before = await client.GetAsync(readiness, token);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, before.StatusCode);
+        await Readiness.AssertAsync(client, address, false, token);
 
         string restored = await fixture.RestoreCopyAsync(token);
         await using var copy = new AccordryDbContext(new DbContextOptionsBuilder<AccordryDbContext>()
@@ -41,8 +41,7 @@ public sealed class RestoreTests
         Assert.Equal("restored", copy.Database.GetDbConnection().Database);
         Assert.Equal(history, await copy.Database.GetAppliedMigrationsAsync(token));
         await AssertCommittedDataAsync(restored, token);
-        using HttpResponseMessage after = await client.GetAsync(readiness, token);
-        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+        await Readiness.AssertAsync(client, address, true, token);
     }
 
     private static async Task WriteTestRowsAsync(string connectionString, CancellationToken token)

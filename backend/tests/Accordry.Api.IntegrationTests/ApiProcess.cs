@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -17,9 +18,10 @@ internal sealed class ApiProcess : IAsyncDisposable
     public ApiProcess(string? database = null, IReadOnlyDictionary<string, string>? environment = null, Action<string>? onLog = null)
     {
         _onLog = onLog;
+        string scheme = environment?.ContainsKey("Kestrel__Certificates__Default__Path") == true ? "https" : "http";
         var startInfo = new ProcessStartInfo("dotnet")
         {
-            ArgumentList = { "Accordry.Api.dll", "--urls", "http://127.0.0.1:0" },
+            ArgumentList = { "Accordry.Api.dll", "--urls", $"{scheme}://127.0.0.1:0" },
             WorkingDirectory = AppContext.BaseDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -37,18 +39,7 @@ internal sealed class ApiProcess : IAsyncDisposable
             }
         }
 
-        // The fast suite runs with no database. Never inherit a developer's connection.
-        var connection = new NpgsqlConnectionStringBuilder(database ?? string.Empty);
-        startInfo.Environment["Database__Host"] = "127.0.0.1";
-        if (database is not null)
-        {
-            startInfo.Environment["Database__Name"] = connection.Database;
-        }
-
-        startInfo.Environment["Database__Port"] = database is null ? "1" : connection.Port.ToString(CultureInfo.InvariantCulture);
-        startInfo.Environment["Database__SslMode"] = "Disable";
-        startInfo.Environment["Database__Password"] = connection.Password ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-
+        ConfigureDependencies(startInfo, database);
         if (environment is not null)
         {
             foreach ((string key, string value) in environment)
@@ -64,6 +55,26 @@ internal sealed class ApiProcess : IAsyncDisposable
         }
 
         _process = Start(startInfo);
+    }
+
+    private static void ConfigureDependencies(ProcessStartInfo startInfo, string? database)
+    {
+        // The fast suite runs without dependencies. Never inherit a developer's connections.
+        var connection = new NpgsqlConnectionStringBuilder(database ?? string.Empty);
+        startInfo.Environment["Database__Host"] = "127.0.0.1";
+        if (database is not null)
+        {
+            startInfo.Environment["Database__Name"] = connection.Database;
+        }
+
+        startInfo.Environment["Database__Port"] = database is null ? "1" : connection.Port.ToString(CultureInfo.InvariantCulture);
+        startInfo.Environment["Database__SslMode"] = "Disable";
+        startInfo.Environment["Database__Password"] = connection.Password ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+        startInfo.Environment["Redis__Host"] = "127.0.0.1";
+        startInfo.Environment["Redis__Port"] = "1";
+        startInfo.Environment["Redis__TimeoutMilliseconds"] = "100";
+        startInfo.Environment["Redis__Password"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     }
 
     private Process Start(ProcessStartInfo startInfo)
@@ -88,6 +99,9 @@ internal sealed class ApiProcess : IAsyncDisposable
     {
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=Test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(names.Build());
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddHours(1));
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
@@ -119,7 +133,7 @@ internal sealed class ApiProcess : IAsyncDisposable
             if (log.GetProperty("Category").GetString() == "Microsoft.Hosting.Lifetime"
                 && log.GetProperty("State").TryGetProperty("address", out JsonElement address)
                 && Uri.TryCreate(address.GetString(), UriKind.Absolute, out Uri? uri)
-                && uri.Scheme == Uri.UriSchemeHttp && uri.Host == "127.0.0.1")
+                && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.Host == "127.0.0.1")
             {
                 // Keep the output pipe flowing for the rest of the child process's lifetime.
                 _drainOutput = DrainOutputAsync();

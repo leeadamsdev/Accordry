@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
-using Accordry.Migrator;
+using Accordry.Migrator.DataProtection;
+using Accordry.Migrator.Migrations;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
@@ -98,6 +99,11 @@ internal sealed class PostgresFixture : IAsyncDisposable
         await RunAsync(["createdb", "-U", "postgres", "-O", "accordry_migrator", "restored"], token);
         await RunAsync(["pg_restore", "-U", "postgres", "--exit-on-error", "-d", "restored", archive], token);
         return new NpgsqlConnectionStringBuilder(MigratorConnectionString) { Database = "restored" }.ConnectionString;
+    }
+
+    public Task StopAsync(CancellationToken token)
+    {
+        return _container.StopAsync(token);
     }
 
     public async ValueTask DisposeAsync()

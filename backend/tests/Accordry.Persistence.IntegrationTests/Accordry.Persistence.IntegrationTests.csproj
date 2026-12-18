@@ -5,6 +5,7 @@
 
   <ItemGroup>
     <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Testcontainers.Redis" />
     <PackageReference Include="xunit.v3.mtp-v2" />
     <ProjectReference Include="../../src/Accordry.Api/Accordry.Api.csproj" />
     <ProjectReference Include="../../src/Accordry.Migrator/Accordry.Migrator.csproj" />
@@ -12,5 +13,6 @@
     <Compile Include="../Accordry.Api.IntegrationTests/ApiProcess.cs" Link="ApiProcess.cs" />
     <None Include="../../../infrastructure/postgres/Dockerfile" Link="postgres.Dockerfile" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../infrastructure/postgres/provision.sh" Link="provision.sh" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../infrastructure/redis/Dockerfile" Link="redis.Dockerfile" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

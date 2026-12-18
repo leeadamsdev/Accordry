@@ -95,16 +95,33 @@ services:
       dockerfile: backend/Dockerfile
       target: api
     scale: 2
-    networks: [default, database]
+    networks: [default, database, redis]
+    # Redis owns its credential volume. Grant group read access to API replicas only.
+    group_add: ["1000"]
     depends_on:
       migrator:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      proxy:
+        condition: service_started
     volumes:
       - api-password:/run/credentials:ro
       - protection:/app/protection:ro
+      - type: volume
+        source: redis-password
+        target: /run/redis
+        read_only: true
+        volume:
+          nocopy: true
     environment:
       <<: *database
       DataProtection__CertificatePath: /app/protection/keys.pfx
+      Redis__Host: redis
+      Redis__Ssl: "false"
+      Redis__PasswordFile: /run/redis/password
+      Http__TrustedProxy: proxy
+      Auth__RegistrationEnabled: "${ACCORDRY_REGISTRATION_ENABLED:-false}"
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "8080"
 

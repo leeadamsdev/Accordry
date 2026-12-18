@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using Accordry.Migrator;
+using Accordry.Migrator.DataProtection;
+using Accordry.Migrator.Migrations;
 using Accordry.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;

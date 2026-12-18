@@ -1,16 +1,51 @@
 # Accordry API
 
-[Start Compose or the native API](Infrastructure.md). The [published contract](../contracts/accordry.json) currently contains two health endpoints. Routes under `/api/v1` exist only in the [HTTP test fixture](../tests/Accordry.Api.IntegrationTests/Http/HttpApiFixture.cs).
+[Start Compose or the native API](Infrastructure.md). See the [OpenAPI contract](../contracts/accordry.json) for request and response schemas.
+
+## Browser authentication
+
+Use one HTTPS origin and cookie jar for all requests under `/api/v1/auth`.
+
+1. Call `GET /csrf`. Keep the `__Host-Accordry-CSRF` cookie and send the JSON `token` in `X-CSRF-Token` on every POST and DELETE, including login and registration.
+2. Send credentials as `application/json` with exactly `email` and `password`. Keep the session cookie returned by a successful login.
+3. Fetch a new token after signing in, switching accounts or signing out. A change in another tab can invalidate the old token. Check `GET /me` before retrying a write.
+
+Protected routes return 401 for a missing or expired session before checking CSRF. An invalid or missing CSRF token returns 403. Registration can also return 403 when disabled.
+
+| Method and path | Behaviour |
+| --- | --- |
+| `GET /csrf` | 200 with a request token |
+| `POST /register` | Disabled by default. When enabled, returns 202 for new and existing addresses. Preserves an existing password. |
+| `POST /login` | 200 with `id` and `email`. Replaces the current browser session. Invalid credentials, unconfirmed email, lockout, disablement and accounts requiring a second factor all return 401. |
+| `GET /me` | 200 with the current account's `id` and `email` |
+| `GET /sessions` | 200 with up to ten sessions, newest first. Each has `id`, `current`, `createdAt`, `lastSeenAt` and `expiresAt`. |
+| `DELETE /sessions/{id}` | 204 after revocation. Use the exact session ID from the list. Unknown, expired and other accounts' sessions return 404. Revoking the current session clears the cookie. |
+| `DELETE /sessions` | 204 after revoking all sessions, including this browser |
+| `POST /logout` | 204 after revoking this session and clearing the cookie |
+
+**Keep registration disabled outside isolated tests.** New accounts cannot sign in until confirmed. No email is sent. [Integration tests](../tests/Accordry.Persistence.IntegrationTests/Authentication/AuthReplicas.cs) provision confirmed accounts through Identity.
+
+Registration requires a password of 15–128 Unicode code points including at least one non-whitespace character. Email matching ignores case and surrounding whitespace. Embedded whitespace and control characters are rejected.
+
+The `__Host-Accordry` cookie is Secure, HttpOnly and SameSite=Lax. Closing the browser leaves the server session active. The eleventh concurrent session evicts the oldest. Defaults are 30 minutes idle and 12 hours total. Polling `/me` or `/sessions` extends idle expiry up to the absolute deadline. Health and OpenAPI requests do not.
+
+Revocation takes effect on the next request to either replica. Already authorised requests may finish. Each authenticated request checks the account and its Identity security stamp in PostgreSQL. Rotate that stamp when disabling an account to prevent dormant sessions becoming usable after re-enabling it.
+
+### Throttling and outages
+
+- Both replicas share a one-minute budget per client IP of 30 login attempts and 10 registration attempts. Registration also permits five attempts per normalised email per minute. Clients sharing a NAT address share the IP budget.
+- Login reserves a slot per normalised email before checking the password. Success releases that slot. Five failed or pending checks trigger a 30-second delay, doubling on further failures up to eight minutes. Remaining attempts expire 15 minutes after the last reservation or release. Honour `Retry-After` in seconds on 429.
+- A Redis outage blocks session validation and credential checks. A Redis restart clears sessions and throttling state. PostgreSQL outages block account checks and audit writes. A 503 or timeout during logout leaves revocation uncertain. Check `/me` after recovery and retry logout if still authenticated.
 
 ## Diagnose a running instance
 
 | GET path | Direct API response |
 | --- | --- |
 | `/health/live` | 200 `Healthy` without checking dependencies |
-| `/health/ready` | 200 `Healthy` when the host is running, `accordry_migrator` owns the schema, the API can read accounts and a stored key, and Data Protection can protect a value. Otherwise 503 `Unhealthy`. |
+| `/health/ready` | 200 `Healthy` when the host is running, `accordry_migrator` owns the schema, the API can read accounts and a stored key, Data Protection can protect a value and Redis answers PING. Otherwise 503 `Unhealthy`. |
 | `/openapi/v1.json` | OpenAPI 3.1 in Development. Production, including Compose, returns 404. |
 
-Health responses are uncached plain text. The database check has a 650 ms cancellation budget. Readiness does not check migration history, Redis or RabbitMQ. Data Protection caches decrypted keys, so verify restores with a fresh process.
+Health responses are uncached plain text. Database and Redis checks run concurrently with separate 650 ms cancellation budgets. Readiness does not check migration history, write permissions or RabbitMQ. Data Protection caches decrypted keys, so verify restores with a fresh process.
 
 HAProxy probes readiness every two seconds with a one-second check timeout. Two successes admit a replica and two failures remove it. With no ready replicas, even `/health/live` can return a proxy-generated 503. Use the native listener to check a process directly.
 
@@ -30,7 +65,7 @@ Git returns 0 for a match and 1 for differences. CI rejects drift. Review paths,
 dotnet test --project backend/tests/Accordry.Api.IntegrationTests -c Release
 ```
 
-The suite needs no Docker. It compares the live Development document with the snapshot and verifies that Production hides the document. Rebuild after replacing the snapshot so the tests receive the new copy.
+The suite needs no Docker. It compares the live Development document with the snapshot and verifies that Production hides the document. Rebuild after replacing the snapshot so the tests receive the new copy. Run the [persistence suite](Infrastructure.md#verification) for authentication and session behaviour across two HTTPS processes.
 
 ## Endpoint conventions
 
@@ -50,7 +85,7 @@ Check `Content-Type` first. Health checks, proxy failures and early transport er
 | 401 / 403 | `unauthorised` / `forbidden` |
 | 404 / 405 / 409 | `not_found` / `method_not_allowed` / `conflict` |
 | 413 / 415 / 429 | `payload_too_large` / `unsupported_media_type` / `rate_limit_exceeded` |
-| 503 | `dependency_timeout` for a thrown `TimeoutException`, `service_unavailable` for an empty 503 |
+| 503 | `dependency_timeout` for a thrown `TimeoutException`, `service_unavailable` for database, Redis or key protection failures and empty 503 responses |
 | 504 | `request_timeout` |
 | Other 4xx / 5xx | `request_rejected` / `internal_error` |
 

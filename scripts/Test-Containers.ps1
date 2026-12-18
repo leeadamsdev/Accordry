@@ -16,7 +16,7 @@ $compose = @('compose', '--file', (Join-Path $PSScriptRoot '../compose.yaml'), '
 . (Join-Path $PSScriptRoot 'Test-Proxy.ps1')
 
 function Get-ReplicaAddress([string[]] $Ids) {
-    # HAProxy observes the frontend address of each dual-homed API.
+    # HAProxy observes only the frontend address of each API.
     docker inspect @Ids | ConvertFrom-Json | ForEach-Object {
         $address = $_.NetworkSettings.Networks."${project}_default".IPAddress
         if (!$address) { throw "Missing proxy network address for $($_.Id)." }
@@ -45,7 +45,15 @@ function Assert-DatabaseIsolation($Container, [string] $Service) {
         $mounts = @($Container.Mounts | Where-Object Type -ne 'tmpfs')
         $password = @($mounts | Where-Object Destination -eq '/run/credentials')
         $protection = @($mounts | Where-Object Destination -eq '/app/protection')
-        if ($mounts.Count -ne 2 -or $password.Count -ne 1 -or $password[0].Name -ne "${project}_$Service-password" -or
+        $expected = 2
+        if ($Service -eq 'api') {
+            $expected = 3
+            $redis = @($mounts | Where-Object Destination -eq '/run/redis')
+            if ($redis.Count -ne 1 -or $redis[0].Name -ne "${project}_redis-password" -or $redis[0].RW) {
+                throw 'Expected a read-only Redis credential mount on the API.'
+            }
+        }
+        if ($mounts.Count -ne $expected -or $password.Count -ne 1 -or $password[0].Name -ne "${project}_$Service-password" -or
             $password[0].RW -or $protection.Count -ne 1 -or $protection[0].Name -ne "${project}_protection" -or
             $protection[0].RW -ne ($Service -eq 'migrator')) {
             throw "Unexpected $Service credential or key protection mounts."
@@ -194,15 +202,35 @@ function Test-Recovery([string[]] $Ids) {
     Wait-Routing $replacement
 }
 
+function Test-RedisRecovery([string[]] $Ids) {
+    $started = docker inspect --format '{{.Id}} {{.State.StartedAt}}' @Ids
+    docker @compose stop redis
+    Wait-Unavailable
+    docker @compose start redis
+    Wait-Routing $Ids
+    Test-ProxyAuthentication
+    $after = docker inspect --format '{{.Id}} {{.State.StartedAt}}' @Ids
+    if (Compare-Object $started $after) {
+        throw 'Redis recovery restarted an API replica.'
+    }
+    Write-Host 'Verified Redis reconnection without restarting the API.'
+}
+
 $failure = $null
 $originalPort = $env:ACCORDRY_PORT
+$originalRegistration = $env:ACCORDRY_REGISTRATION_ENABLED
 try {
     # Docker allocates the host port atomically, even for concurrent test runs.
     $env:ACCORDRY_PORT = '0'
+    $env:ACCORDRY_REGISTRATION_ENABLED = 'false'
     $native = docker @compose --file (Join-Path $PSScriptRoot '../compose.native.yaml') config --format json | ConvertFrom-Json
     $ports = @($native.services.postgres.ports)
     if ($ports.Count -ne 1 -or $ports[0].host_ip -ne '127.0.0.1' -or $ports[0].target -ne 5432) {
         throw 'Expected a single loopback PostgreSQL binding for native development.'
+    }
+    $ports = @($native.services.redis.ports)
+    if ($ports.Count -ne 1 -or $ports[0].host_ip -ne '127.0.0.1' -or $ports[0].target -ne 6379) {
+        throw 'Expected a single loopback Redis binding for native development.'
     }
 
     docker @compose build
@@ -245,6 +273,8 @@ try {
 
     try {
         Wait-Routing $ids
+        Test-ProxyAuthentication
+        Test-RedisRecovery $ids
         Test-DatabaseRecovery $postgres $ids
         Test-Recovery $ids
         & (Join-Path $PSScriptRoot 'Test-Messaging.ps1') -ProjectName $project
@@ -299,5 +329,6 @@ finally {
     }
     finally {
         $env:ACCORDRY_PORT = $originalPort
+        $env:ACCORDRY_REGISTRATION_ENABLED = $originalRegistration
     }
 }
