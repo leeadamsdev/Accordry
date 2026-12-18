@@ -57,11 +57,14 @@ jobs:
       - name: Restore locked packages and audit dependencies
         run: dotnet restore Accordry.slnx --locked-mode
 
-      - name: Build with analysers
-        run: dotnet build Accordry.slnx --configuration Release --no-restore
+      - name: Build with analysers and generate OpenAPI
+        run: dotnet build Accordry.slnx --configuration Release --no-restore -p:OpenApiGenerateDocumentsOnBuild=true
 
-      - name: Check formatting
-        run: dotnet format Accordry.slnx --verify-no-changes --no-restore
+      - name: Check the reviewed OpenAPI contract
+        run: git diff --no-index --exit-code --ignore-cr-at-eol backend/contracts/accordry.json backend/src/Accordry.Api/obj/accordry.json
+
+      - name: Check formatting and code style
+        run: dotnet format Accordry.slnx --verify-no-changes --no-restore --severity info
 
       - name: Check for missing migrations
         run: |
@@ -70,7 +73,7 @@ jobs:
             --project backend/src/Accordry.Persistence --startup-project backend/src/Accordry.Migrator
 
       - name: Run API and PostgreSQL integration tests
-        run: dotnet test --solution Accordry.slnx --configuration Release --no-build --minimum-expected-tests 14
+        run: dotnet test --solution Accordry.slnx --configuration Release --no-build --minimum-expected-tests 42
 
   containers:
     name: Containers

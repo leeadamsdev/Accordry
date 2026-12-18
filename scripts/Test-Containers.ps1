@@ -98,6 +98,15 @@ function Get-Status([string] $Path) {
             OperationTimeoutSeconds = 2
         }
         $response = Invoke-WebRequest "http://$endpoint$Path" @options
+        if ($Path -eq '/unmapped' -and $response.StatusCode -eq 404) {
+            # Invoke-WebRequest can return application/problem+json as bytes.
+            $problem = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
+            if ($response.Headers['Content-Type'][0] -notlike 'application/problem+json*' -or
+                $problem.status -ne 404 -or $problem.code -cne 'not_found' -or
+                $problem.traceId -cnotmatch '^[0-9a-f]{32}$' -or $problem.traceId -cne $response.Headers['X-Trace-Id'][0]) {
+                throw 'Expected a correlated Problem Details response through HAProxy.'
+            }
+        }
         return $response.StatusCode
     }
     catch [System.Net.Http.HttpRequestException], [System.Threading.Tasks.TaskCanceledException], [System.TimeoutException] {

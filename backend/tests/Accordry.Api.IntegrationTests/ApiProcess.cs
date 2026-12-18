@@ -9,10 +9,12 @@ namespace Accordry.Api.IntegrationTests;
 internal sealed class ApiProcess : IAsyncDisposable
 {
     private readonly Process _process;
+    private readonly Action<string>? _onLog;
     private Task _drainOutput = Task.CompletedTask;
 
-    public ApiProcess(string? database = null)
+    public ApiProcess(string? database = null, IReadOnlyDictionary<string, string>? environment = null, Action<string>? onLog = null)
     {
+        _onLog = onLog;
         var startInfo = new ProcessStartInfo("dotnet")
         {
             ArgumentList = { "Accordry.Api.dll", "--urls", "http://127.0.0.1:0" },
@@ -45,6 +47,14 @@ internal sealed class ApiProcess : IAsyncDisposable
         startInfo.Environment["Database__SslMode"] = "Disable";
         startInfo.Environment["Database__Password"] = connection.Password ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
+        if (environment is not null)
+        {
+            foreach ((string key, string value) in environment)
+            {
+                startInfo.Environment[key] = value;
+            }
+        }
+
         _process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Could not start the API.");
     }
@@ -54,6 +64,7 @@ internal sealed class ApiProcess : IAsyncDisposable
         // Let Kestrel reserve the port atomically, then use its structured startup event.
         while (await _process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
         {
+            _onLog?.Invoke(line);
             using var entry = JsonDocument.Parse(line);
             JsonElement log = entry.RootElement;
             if (log.GetProperty("Category").GetString() == "Microsoft.Hosting.Lifetime"
@@ -62,12 +73,20 @@ internal sealed class ApiProcess : IAsyncDisposable
                 && uri.Scheme == Uri.UriSchemeHttp && uri.Host == "127.0.0.1")
             {
                 // Keep the output pipe flowing for the rest of the child process's lifetime.
-                _drainOutput = _process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
+                _drainOutput = DrainOutputAsync();
                 return uri;
             }
         }
 
         throw new InvalidOperationException("The API closed its output before reporting a loopback address.");
+    }
+
+    private async Task DrainOutputAsync()
+    {
+        while (await _process.StandardOutput.ReadLineAsync() is { } line)
+        {
+            _onLog?.Invoke(line);
+        }
     }
 
     public async ValueTask DisposeAsync()

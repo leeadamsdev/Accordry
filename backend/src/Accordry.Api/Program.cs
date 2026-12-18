@@ -1,28 +1,45 @@
+using System.Reflection;
 using Accordry.Api;
+using Accordry.Api.Http;
+using Accordry.Api.Telemetry;
 using Accordry.Persistence;
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(20));
-DatabaseSettings settings = builder.Configuration.GetRequiredSection("Database").Get<DatabaseSettings>()
-    ?? throw new InvalidOperationException("Missing Database configuration.");
-await using NpgsqlDataSource source = await settings.CreateDataSourceAsync("accordry_api", CancellationToken.None);
-builder.Services.AddSingleton(source);
-builder.Services.AddDbContext<AccordryDbContext>(options => options.UseNpgsql(source));
+builder.AddApiHttp();
+builder.Services.AddApiContract();
 builder.Services.AddHealthChecks()
     .AddCheck<HostReadinessCheck>("host")
     .AddCheck<DatabaseReadinessCheck>("database", timeout: TimeSpan.FromMilliseconds(650));
 
-WebApplication app = builder.Build();
+// The SDK starts the entry point for metadata only. A normal host always requires credentials.
+bool generatingContract = Assembly.GetEntryAssembly()?.GetName().Name == "GetDocument.Insider";
+await using NpgsqlDataSource? source = generatingContract ? null : await CreateDataSourceAsync(builder.Configuration);
+if (source is not null)
+{
+    builder.Services.AddSingleton(source);
+    builder.Services.AddDbContext<AccordryDbContext>(options => options.UseNpgsql(source));
+    builder.AddApiTelemetry();
+}
 
-var getOnly = new HttpMethodMetadata([HttpMethods.Get]);
-app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false })
-    .WithMetadata(getOnly)
-    .AllowAnonymous();
-app.MapHealthChecks("/health/ready")
-    .WithMetadata(getOnly)
-    .AllowAnonymous();
+WebApplication app = builder.Build();
+app.UseRouting();
+app.UseApiTelemetry();
+app.UseApiHttp();
+app.MapHealthEndpoints();
+if (app.Environment.IsDevelopment())
+{
+    // Let unknown documents fall through to the standard Problem Details response.
+    app.MapOpenApi("/openapi/{documentName:regex(^v1$)}.json").ExcludeFromDescription();
+}
 
 await app.RunAsync();
+
+static Task<NpgsqlDataSource> CreateDataSourceAsync(IConfiguration configuration)
+{
+    DatabaseSettings settings = configuration.GetRequiredSection("Database").Get<DatabaseSettings>()
+        ?? throw new InvalidOperationException("Missing Database configuration.");
+    return settings.CreateDataSourceAsync("accordry_api", CancellationToken.None);
+}
