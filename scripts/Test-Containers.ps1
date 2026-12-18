@@ -128,7 +128,6 @@ $originalPort = $env:ACCORDRY_PORT
 try {
     # Docker allocates the host port atomically, even for concurrent test runs.
     $env:ACCORDRY_PORT = '0'
-    docker @compose config -q
     docker @compose build
     docker @compose run --rm --no-deps -T proxy haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg
     docker @compose up -d --no-build
@@ -147,15 +146,36 @@ try {
         throw 'Expected an assigned loopback port.'
     }
 
-    Wait-Routing $ids
-    Test-Recovery $ids
-    if ((docker @compose ps -q proxy) -ne $proxy) {
-        throw 'The proxy was replaced during the recovery test.'
-    }
+    # Scan the immutable image IDs while exercising the running containers.
+    $scanJob = $null
     if ($Scan) {
         $apiImage = docker inspect --format '{{.Image}}' $ids[1]
         $proxyImage = docker inspect --format '{{.Image}}' $proxy
-        & (Join-Path $PSScriptRoot 'Test-ContainerImages.ps1') -ApiImage $apiImage -ProxyImage $proxyImage
+        $scanScript = Join-Path $PSScriptRoot 'Test-ContainerImages.ps1'
+        $scanJob = Start-ThreadJob {
+            & $using:scanScript -ApiImage $using:apiImage -ProxyImage $using:proxyImage
+        }
+    }
+
+    try {
+        Wait-Routing $ids
+        Test-Recovery $ids
+        if ((docker @compose ps -q proxy) -ne $proxy) {
+            throw 'The proxy was replaced during the recovery test.'
+        }
+    }
+    finally {
+        if ($scanJob) {
+            try {
+                $scanJob | Wait-Job | Receive-Job
+                if ($scanJob.State -ne 'Completed') {
+                    throw "Image scan ended in state $($scanJob.State)."
+                }
+            }
+            finally {
+                Remove-Job -Job $scanJob -Force
+            }
+        }
     }
 }
 catch {

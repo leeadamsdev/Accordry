@@ -25,6 +25,20 @@ $runtime = @(
 )
 $options = @('image', '--cache-dir', '/cache', '--no-progress', '--disable-telemetry')
 
+function Write-ScanDiagnostic([string] $Message) {
+    # Remove this fallback when Trivy includes Alpine 3.25 in its EOL table.
+    if ($Message -match '\bWARN\s+This OS version is not on the EOL list\s+family="alpine" version="3\.25"\s*$') {
+        $endOfSupport = [DateTimeOffset]'2028-11-01T00:00:00Z'
+        if ([DateTimeOffset]::UtcNow -ge $endOfSupport) {
+            throw 'Alpine 3.25 has reached its end of support.'
+        }
+        Write-Host 'Alpine 3.25 support checked against https://alpinelinux.org/releases/ (ends 2028-11-01).'
+        return
+    }
+
+    Write-Host $Message
+}
+
 function Test-Image([string] $Name, [string] $Image) {
     docker image save --output $archive $Image
     if (!$IsWindows) {
@@ -37,9 +51,16 @@ function Test-Image([string] $Name, [string] $Image) {
     )
     $arguments = @(
         '--input', '/image.tar', '--format', 'json', '--list-all-pkgs', '--scanners', 'vuln',
-        '--offline-scan', '--skip-db-update', '--skip-java-db-update'
+        '--offline-scan', '--skip-db-update', '--skip-java-db-update', '--exit-on-eol', '1'
     )
-    $report = docker @runtime @scan @options @arguments | ConvertFrom-Json -Depth 100
+    $report = docker @runtime @scan @options @arguments 2>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) {
+            Write-ScanDiagnostic $_.ToString()
+        }
+        else {
+            $_
+        }
+    } | ConvertFrom-Json -Depth 100
 
     $packages = @($report.Results | Where-Object Class -eq 'os-pkgs' | ForEach-Object Packages)
     if (!$report.Metadata.OS.Family -or !$packages.Count) {
@@ -68,7 +89,8 @@ try {
         [IO.File]::SetUnixFileMode($directory.FullName, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
     }
     docker volume create --label $label $cache | Out-Null
-    docker @runtime $scanner @options --download-db-only
+    # Trivy writes progress to stderr. Keep it out of the thread job's error stream.
+    docker @runtime $scanner @options --download-db-only 2>&1 | ForEach-Object { Write-Host $_ }
     $fixed = Test-Image 'API' $ApiImage
     $fixed += Test-Image 'HAProxy' $ProxyImage
     if ($fixed) {

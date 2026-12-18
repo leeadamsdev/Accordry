@@ -75,11 +75,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify Docker and Compose
-        run: |
-          docker version
-          docker compose version
-
       - name: Build, exercise failover and scan both images
         shell: pwsh
         run: ./scripts/Test-Containers.ps1 -Scan
