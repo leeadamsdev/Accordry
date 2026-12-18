@@ -11,6 +11,15 @@
           "Testcontainers": "4.17.0"
         }
       },
+      "Testcontainers.Redis": {
+        "type": "Direct",
+        "requested": "[4.17.0, )",
+        "resolved": "4.17.0",
+        "contentHash": "4AEr8/FE4myGzo7SkCXUpGH+7OrflIio1amGxAf1oeLFEYRgfr4crrdiRRE4DgqVzNa4dyqdfpPGu5N4JObD+Q==",
+        "dependencies": {
+          "Testcontainers": "4.17.0"
+        }
+      },
       "xunit.v3.mtp-v2": {
         "type": "Direct",
         "requested": "[4.0.4, )",
@@ -415,6 +424,11 @@
           "OpenTelemetry.Api": "1.22.0"
         }
       },
+      "RESPite": {
+        "type": "Transitive",
+        "resolved": "3.6.0",
+        "contentHash": "yn9EZ/10lrBOOjLwhwKFSlm1CxHjNhwGSnTk/UyarvY0JL4x863xobl6Cy4ySJejCV9ExA10IWM5e8dPv0choQ=="
+      },
       "SharpZipLib": {
         "type": "Transitive",
         "resolved": "1.4.2",
@@ -432,6 +446,11 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "Wv979ZuULHO6tPZKue5W5BHfDUQ5CraE5R5YlcFyzruqTssOT4ePSmo1Y6aTCHZu3WF6LukqeXQ+OOKwsgvxXg=="
+      },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "bu1jJucgnXHL1SYdQhNoIc996eWpeq8VibqDpXvd2k31/jpSpBCJHk+ABh78tI0OuUcPtMv0ZX9apZS0h70P8w=="
       },
       "System.Security.AccessControl": {
         "type": "Transitive",
@@ -527,7 +546,8 @@
           "Microsoft.AspNetCore.OpenApi": "[11.0.1, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.22.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.22.0, )",
-          "OpenTelemetry.Instrumentation.AspNetCore": "[1.22.0, )"
+          "OpenTelemetry.Instrumentation.AspNetCore": "[1.22.0, )",
+          "StackExchange.Redis": "[3.6.0, )"
         }
       },
       "accordry.migrator": {
@@ -657,6 +677,16 @@
         "contentHash": "IKLnqJCGYrZPVpSUIBS+63c19YzETWN+/qY+KSili715vEmiNcJsH7XOTwBurhWbFaiUwkJcS2eYvgN9BmZUeA==",
         "dependencies": {
           "Microsoft.Extensions.ObjectPool": "8.0.1"
+        }
+      },
+      "StackExchange.Redis": {
+        "type": "CentralTransitive",
+        "requested": "[3.6.0, )",
+        "resolved": "3.6.0",
+        "contentHash": "wq/8v23ec2My8tL9DePEHSXt8/H6yPMAszOwAIx+xPUd9tQ5AOJ4X2+SAy0IdBugIOghNWv1fFrI8DTd6cD78g==",
+        "dependencies": {
+          "RESPite": "3.6.0",
+          "System.IO.Hashing": "10.0.16"
         }
       }
     }

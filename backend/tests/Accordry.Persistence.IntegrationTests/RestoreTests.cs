@@ -1,6 +1,6 @@
 using System.Net;
 using Accordry.Api.IntegrationTests;
-using Accordry.Migrator;
+using Accordry.Migrator.Migrations;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -28,7 +28,8 @@ public sealed class RestoreTests
 
         // The original database is ready. Prove the API actually targets the separate copy.
         var runtime = new NpgsqlConnectionStringBuilder(fixture.ApiConnectionString) { Database = "restored" };
-        var settings = new Dictionary<string, string> { ["DataProtection__CertificatePath"] = fixture.CertificatePath };
+        await using RedisFixture redis = await RedisFixture.StartAsync(token);
+        Dictionary<string, string> settings = redis.ApiSettings(fixture.CertificatePath);
         await using var api = new ApiProcess(runtime.ConnectionString, settings);
         var readiness = new Uri(await api.GetAddressAsync(token), "/health/ready");
         using HttpClient client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });

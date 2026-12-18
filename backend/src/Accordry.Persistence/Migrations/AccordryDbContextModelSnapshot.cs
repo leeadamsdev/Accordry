@@ -16,7 +16,7 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218191309_IdentityAndKeyRing";
+    public override string LastMigrationId => "20261218202209_AuthenticationEvents";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -115,6 +115,37 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ux_accounts_normalized_user_name");
 
                 b.ToTable("accounts", "accordry");
+            });
+
+        modelBuilder.Entity("Accordry.Persistence.AuthenticationEvent", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<Guid?>("AccountId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("account_id");
+
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasMaxLength(48)
+                    .HasColumnType("character varying(48)")
+                    .HasColumnName("action");
+
+                b.Property<DateTimeOffset>("OccurredAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("occurred_at");
+
+                b.Property<string>("Outcome")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("outcome");
+
+                b.HasKey("Id");
+
+                b.ToTable("authentication_events", "accordry");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>

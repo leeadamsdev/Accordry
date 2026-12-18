@@ -72,8 +72,9 @@ jobs:
           dotnet ef migrations has-pending-model-changes --configuration Release --no-build \
             --project backend/src/Accordry.Persistence --startup-project backend/src/Accordry.Migrator
 
-      - name: Run API and PostgreSQL integration tests
-        run: dotnet test --solution Accordry.slnx --configuration Release --no-build --minimum-expected-tests 52
+      # Forward the minimum to each test module so a busy suite cannot mask an empty one.
+      - name: Run backend tests
+        run: dotnet test --solution Accordry.slnx --configuration Release --no-build -- --minimum-expected-tests 1
 
   containers:
     name: Containers

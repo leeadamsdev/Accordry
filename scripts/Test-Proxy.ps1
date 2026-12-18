@@ -27,7 +27,7 @@ function New-ProxyClient([string] $Proxy, [string] $Endpoint) {
     return $client
 }
 
-function Assert-ProxyProblem([Net.Http.HttpResponseMessage] $Response) {
+function Assert-ProxyProblem([Net.Http.HttpResponseMessage] $Response, [int] $Status, [string] $Code) {
     $reader = [IO.StreamReader]::new($Response.Content.ReadAsStream())
     try {
         $problem = $reader.ReadToEnd() | ConvertFrom-Json
@@ -37,9 +37,9 @@ function Assert-ProxyProblem([Net.Http.HttpResponseMessage] $Response) {
     }
     $trace = @($Response.Headers.GetValues('X-Trace-Id'))
     if ($Response.Content.Headers.ContentType.MediaType -ne 'application/problem+json' -or
-        $problem.status -ne 404 -or $problem.code -cne 'not_found' -or
+        [int] $Response.StatusCode -ne $Status -or $problem.status -ne $Status -or $problem.code -cne $Code -or
         $problem.traceId -cnotmatch '^[0-9a-f]{32}$' -or $trace.Count -ne 1 -or $problem.traceId -cne $trace[0]) {
-        throw 'Expected a correlated Problem Details response through HAProxy.'
+        throw "Expected a correlated $Status $Code through HAProxy, received $([int] $Response.StatusCode)."
     }
 }
 
@@ -49,7 +49,7 @@ function Get-Status([string] $Path) {
     try {
         $response = $proxyClient.Send($request)
         if ($Path -eq '/unmapped' -and $response.StatusCode -eq 404) {
-            Assert-ProxyProblem $response
+            Assert-ProxyProblem $response 404 'not_found'
         }
         return [int] $response.StatusCode
     }
@@ -65,4 +65,41 @@ function Get-Status([string] $Path) {
         if ($response) { $response.Dispose() }
         $request.Dispose()
     }
+}
+
+function Test-ProxyAuthentication {
+    $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, '/api/v1/auth/csrf')
+    $response = $null
+    try {
+        # The proxy must replace client-supplied forwarding information.
+        $request.Headers.Add('X-Forwarded-Proto', 'http')
+        $response = $proxyClient.Send($request)
+        if ($response.StatusCode -ne 200 -or !$response.Headers.CacheControl.NoStore) {
+            throw 'Expected an uncached CSRF token over HTTPS.'
+        }
+        $payload = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+        if (!$payload.token) { throw 'Missing CSRF token.' }
+    }
+    finally {
+        if ($response) { $response.Dispose() }
+        $request.Dispose()
+    }
+
+    $body = @{ email = 'probe@example.test'; password = [guid]::NewGuid().ToString('N') } | ConvertTo-Json
+    foreach ($route in 'register', 'login') {
+        $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, "/api/v1/auth/$route")
+        $response = $null
+        try {
+            $request.Headers.Add('X-CSRF-Token', [string] $payload.token)
+            $request.Content = [Net.Http.StringContent]::new($body, [Text.Encoding]::UTF8, 'application/json')
+            $response = $proxyClient.Send($request)
+            if ($route -eq 'register') { Assert-ProxyProblem $response 403 'forbidden' }
+            else { Assert-ProxyProblem $response 401 'unauthorised' }
+        }
+        finally {
+            if ($response) { $response.Dispose() }
+            $request.Dispose()
+        }
+    }
+    Write-Host 'Verified CSRF, disabled registration and sign-in rejection through HAProxy.'
 }

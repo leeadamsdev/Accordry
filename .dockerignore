@@ -7,6 +7,7 @@
 !backend/src/Accordry.Api/packages.lock.json
 !backend/src/Accordry.Api/appsettings.json
 !backend/src/Accordry.Api/**/*.cs
+!backend/src/Accordry.Api/Authentication/Scripts/*.lua
 !backend/src/Accordry.Persistence/Accordry.Persistence.csproj
 !backend/src/Accordry.Persistence/packages.lock.json
 !backend/src/Accordry.Persistence/**/*.cs
