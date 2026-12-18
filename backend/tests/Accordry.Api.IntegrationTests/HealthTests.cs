@@ -35,14 +35,20 @@ public sealed class HealthTests
         await using var api = new ApiProcess();
         Uri address = await api.GetAddressAsync(timeout.Token);
         using HttpClient client = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
+        client.DefaultRequestHeaders.Add("Origin", "https://untrusted.example");
 
         using HttpResponseMessage response = await client.GetAsync(new Uri(address, path), timeout.Token);
 
         Assert.Equal(status, response.StatusCode);
+        Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
         Assert.Equal(body, await response.Content.ReadAsStringAsync(timeout.Token));
         Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
 
         using HttpResponseMessage post = await client.PostAsync(new Uri(address, path), null, timeout.Token);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, post.StatusCode);
+        Assert.Contains("GET", post.Content.Headers.Allow);
+        Assert.Equal("application/problem+json", post.Content.Headers.ContentType?.MediaType);
     }
 }

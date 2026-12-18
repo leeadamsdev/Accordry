@@ -6,5 +6,6 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3.mtp-v2" />
     <ProjectReference Include="../../src/Accordry.Api/Accordry.Api.csproj" />
+    <None Include="../../contracts/accordry.json" Link="accordry.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
