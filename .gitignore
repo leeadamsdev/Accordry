@@ -1,0 +1,31 @@
+# Build, package and test output
+[Bb]in/
+[Oo]bj/
+artifacts/
+TestResults/
+*.nupkg
+*.snupkg
+*.binlog
+*.trx
+*.log
+
+# Editor and operating system state
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.DotSettings.user
+.DS_Store
+Thumbs.db
+
+# Local configuration, keys and certificates
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+appsettings.*.Local.json
+*.pfx
+*.p12
+*.key
+*.pem

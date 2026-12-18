@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/backend/" />
+  <Folder Name="/backend/src/">
+    <Project Path="backend/src/Accordry.Api/Accordry.Api.csproj" />
+  </Folder>
+  <Folder Name="/backend/tests/">
+    <Project Path="backend/tests/Accordry.Api.IntegrationTests/Accordry.Api.IntegrationTests.csproj" />
+  </Folder>
+</Solution>
