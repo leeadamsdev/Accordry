@@ -2,6 +2,16 @@
   "version": 2,
   "dependencies": {
     "net11.0": {
+      "DistributedLock.Postgres": {
+        "type": "Direct",
+        "requested": "[1.3.2, )",
+        "resolved": "1.3.2",
+        "contentHash": "yubNTOxEkm429cO6EYgJExvCsfWNbDJ4mAf6HtvQ/V72MwpDi/i96a+Jz8QTPJK7yyoTWvrUXJ1ej8xQQwzcCQ==",
+        "dependencies": {
+          "DistributedLock.Core": "[1.0.9, 1.1.0)",
+          "Npgsql": "8.0.6"
+        }
+      },
       "Microsoft.EntityFrameworkCore.Design": {
         "type": "Direct",
         "requested": "[11.0.1, )",
@@ -14,11 +24,20 @@
           "Microsoft.CodeAnalysis.CSharp.Workspaces": "5.9.0",
           "Microsoft.CodeAnalysis.Workspaces.MSBuild": "5.9.0",
           "Microsoft.EntityFrameworkCore.Relational": "[11.0.1, 12.0.0-a)",
-          "Microsoft.Extensions.Caching.Memory": "11.0.1",
           "Microsoft.Extensions.DependencyModel": "11.0.1",
-          "Microsoft.Extensions.Logging": "11.0.1",
           "Mono.TextTemplating": "3.0.0"
         }
+      },
+      "SqlParserCS": {
+        "type": "Direct",
+        "requested": "[0.6.5, )",
+        "resolved": "0.6.5",
+        "contentHash": "IKLnqJCGYrZPVpSUIBS+63c19YzETWN+/qY+KSili715vEmiNcJsH7XOTwBurhWbFaiUwkJcS2eYvgN9BmZUeA=="
+      },
+      "DistributedLock.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.9",
+        "contentHash": "y72z/Ta4xX3qKc+bsAJDsAZ+LuXz4xbCiAYgJwvOP2Xup63tdonTXmlKXU45Ds3GfEuMEHGrnVinhxyBZjRc2Q=="
       },
       "Humanizer.Core": {
         "type": "Transitive",
@@ -88,8 +107,6 @@
           "Microsoft.Build.Framework": "17.11.48",
           "Microsoft.CodeAnalysis.Analyzers": "5.9.0-1.26328.17",
           "Microsoft.CodeAnalysis.Workspaces.Common": "[5.9.0]",
-          "Microsoft.Extensions.DependencyInjection": "10.0.1",
-          "Microsoft.Extensions.Logging": "10.0.1",
           "Microsoft.VisualStudio.SolutionPersistence": "1.0.52",
           "System.Composition": "10.0.1"
         }
@@ -104,28 +121,10 @@
         "resolved": "11.0.1",
         "contentHash": "JffDZoavcwcIl5y4iCO48wCiko8ZHwSITVL5R5iWHgxB0ltO5udC73zDOur7Cz7f8sWg951FUqqC1lR6PrTOyA=="
       },
-      "Microsoft.Extensions.Caching.Memory": {
-        "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "l0+sfyZZaxfG4W+2Sg7czwF0tui9FWGGh9/PtCfS3drwZS6AOWGaD2ryykclNgf81sAxrB6lWr3/lefPcV3Mgw=="
-      },
-      "Microsoft.Extensions.DependencyInjection": {
-        "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "jP60yZEsYAVbGHSGHF8oi/QBdDo+X1D0iH21/19Wv5BcUxhCILwjNS3qMAn+IDLiAceN9wXCvBx1VWUaT6Z4YQ=="
-      },
       "Microsoft.Extensions.DependencyModel": {
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "EsXvk6+c5Z1eINVrzV0mbKmyat6yt23K6m5jWpspmAQGOfR3iGk8MvJR5zZokt4hin4JBUXjcoVRevIXcucATg=="
-      },
-      "Microsoft.Extensions.Logging": {
-        "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "nhyQtnOfPUumnAzPRRHLUFh9IbKMdjpFnJNVxwTA3k8Z8jgMMb7eUGPNyQgwDwMop+UQUPyuo1D7au4hZYqrPQ==",
-        "dependencies": {
-          "Microsoft.Extensions.DependencyInjection": "11.0.1"
-        }
       },
       "Microsoft.NET.StringTools": {
         "type": "Transitive",
@@ -206,9 +205,29 @@
       "accordry.persistence": {
         "type": "Project",
         "dependencies": {
+          "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": "[11.0.1, )",
+          "Microsoft.AspNetCore.Identity.EntityFrameworkCore": "[11.0.1, )",
           "Microsoft.EntityFrameworkCore": "[11.0.1, )",
           "Microsoft.EntityFrameworkCore.Relational": "[11.0.1, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[11.0.0, )"
+        }
+      },
+      "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "Pr4uyZJMPhWrYLUNhYr6+P7SOYA9gWax7CqmfEn1whVmWUCN2AU1DrvJOPQI3kE58B419PfK62IrPEyA0aANcg==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "11.0.1"
+        }
+      },
+      "Microsoft.AspNetCore.Identity.EntityFrameworkCore": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "8gK23WIyYWa7EHuLWjvNuSort3YJle2nppR/JIPh4k7kcwmehl+caQhlD1EJKObr7JWMQ6/2GG4IgYBsIZhF/g==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "11.0.1"
         }
       },
       "Microsoft.EntityFrameworkCore": {
@@ -218,9 +237,7 @@
         "contentHash": "3FDEdLxNPSaBhGwiguzDcqCfoB6McyT0pvgdM6o3MwcAV37qKG7Gyy9VXL19m99R172AkdZG6Nm5xnO7/9jdeg==",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Abstractions": "[11.0.1, 12.0.0-a)",
-          "Microsoft.EntityFrameworkCore.Analyzers": "[11.0.1, 12.0.0-a)",
-          "Microsoft.Extensions.Caching.Memory": "11.0.1",
-          "Microsoft.Extensions.Logging": "11.0.1"
+          "Microsoft.EntityFrameworkCore.Analyzers": "[11.0.1, 12.0.0-a)"
         }
       },
       "Microsoft.EntityFrameworkCore.Relational": {
@@ -229,9 +246,7 @@
         "resolved": "11.0.1",
         "contentHash": "C8UJpziGSgsmIhHGO1LcxTTgB8vhangZhvTwD3oA083qNuBOtaSTexnvGsnjZlpgpmcF+ziSuaRQlUBNiW6tlw==",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore": "[11.0.1, 12.0.0-a)",
-          "Microsoft.Extensions.Caching.Memory": "11.0.1",
-          "Microsoft.Extensions.Logging": "11.0.1"
+          "Microsoft.EntityFrameworkCore": "[11.0.1, 12.0.0-a)"
         }
       },
       "Npgsql.EntityFrameworkCore.PostgreSQL": {

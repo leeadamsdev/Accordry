@@ -13,6 +13,8 @@ $PSNativeCommandUseErrorActionPreference = $true
 $project = "accordry-test-$([guid]::NewGuid().ToString('N'))"
 $compose = @('compose', '--file', (Join-Path $PSScriptRoot '../compose.yaml'), '--project-name', $project)
 
+. (Join-Path $PSScriptRoot 'Test-Proxy.ps1')
+
 function Get-ReplicaAddress([string[]] $Ids) {
     # HAProxy observes the frontend address of each dual-homed API.
     docker inspect @Ids | ConvertFrom-Json | ForEach-Object {
@@ -33,16 +35,20 @@ function Assert-DatabaseIsolation($Container, [string] $Service) {
     }
     elseif ($Service -eq 'proxy') {
         $networks = @($Container.NetworkSettings.Networks.PSObject.Properties.Name)
+        $volumes = @($Container.Mounts | Where-Object Type -eq 'volume')
         if ($networks.Count -ne 1 -or $networks[0] -ne "${project}_default" -or
-            ($Container.Mounts | Where-Object Type -eq 'volume')) {
-            throw 'The proxy must only join the frontend network and have no database volumes.'
+            $volumes.Count -ne 1 -or $volumes[0].Name -ne "${project}_proxy-tls") {
+            throw 'Expected an isolated proxy with only its own TLS volume.'
         }
     }
     elseif ($Service -in 'api', 'migrator') {
         $mounts = @($Container.Mounts | Where-Object Type -ne 'tmpfs')
-        if ($mounts.Count -ne 1 -or $mounts[0].Name -ne "${project}_$Service-password" -or
-            $mounts[0].Destination -ne '/run/credentials' -or $mounts[0].RW) {
-            throw "Expected only the private read-only $Service credential volume."
+        $password = @($mounts | Where-Object Destination -eq '/run/credentials')
+        $protection = @($mounts | Where-Object Destination -eq '/app/protection')
+        if ($mounts.Count -ne 2 -or $password.Count -ne 1 -or $password[0].Name -ne "${project}_$Service-password" -or
+            $password[0].RW -or $protection.Count -ne 1 -or $protection[0].Name -ne "${project}_protection" -or
+            $protection[0].RW -ne ($Service -eq 'migrator')) {
+            throw "Unexpected $Service credential or key protection mounts."
         }
     }
 }
@@ -84,34 +90,6 @@ function Assert-ContainerSettings([string] $Id, [string] $Service) {
     }
     if ('ALL' -notin $container.HostConfig.CapDrop -or 'no-new-privileges:true' -notin $container.HostConfig.SecurityOpt) {
         throw "Missing container privilege restrictions for $Id."
-    }
-}
-
-function Get-Status([string] $Path) {
-    try {
-        $options = @{
-            SkipHttpErrorCheck = $true
-            NoProxy = $true
-            DisableKeepAlive = $true
-            MaximumRedirection = 0
-            ConnectionTimeoutSeconds = 2
-            OperationTimeoutSeconds = 2
-        }
-        $response = Invoke-WebRequest "http://$endpoint$Path" @options
-        if ($Path -eq '/unmapped' -and $response.StatusCode -eq 404) {
-            # Invoke-WebRequest can return application/problem+json as bytes.
-            $problem = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
-            if ($response.Headers['Content-Type'][0] -notlike 'application/problem+json*' -or
-                $problem.status -ne 404 -or $problem.code -cne 'not_found' -or
-                $problem.traceId -cnotmatch '^[0-9a-f]{32}$' -or $problem.traceId -cne $response.Headers['X-Trace-Id'][0]) {
-                throw 'Expected a correlated Problem Details response through HAProxy.'
-            }
-        }
-        return $response.StatusCode
-    }
-    catch [System.Net.Http.HttpRequestException], [System.Threading.Tasks.TaskCanceledException], [System.TimeoutException] {
-        # Startup and deliberate interruptions may temporarily prevent a response.
-        return 0
     }
 }
 
@@ -245,19 +223,23 @@ try {
     foreach ($id in $ids) {
         Assert-ContainerSettings $id 'api'
     }
-    $endpoint = docker @compose port proxy 8080
+    $endpoint = docker @compose port proxy 8443
     if ($endpoint -notmatch '^127\.0\.0\.1:[1-9]\d*$') {
         throw 'Expected an assigned loopback port.'
     }
+
+    $proxyClient = New-ProxyClient $proxy $endpoint
 
     # Scan the immutable image IDs while exercising the running containers.
     $scanJob = $null
     if ($Scan) {
         $apiImage, $proxyImage, $migratorImage, $postgresImage = docker inspect --format '{{.Image}}' $ids[1] $proxy $migrator $postgres
+        $redisImage, $rabbitImage = docker inspect --format '{{.Image}}' @(docker @compose ps -q redis) @(docker @compose ps -q rabbitmq)
         $scanScript = Join-Path $PSScriptRoot 'Test-ContainerImages.ps1'
         $scanJob = Start-ThreadJob {
             & $using:scanScript -ApiImage $using:apiImage -ProxyImage $using:proxyImage `
-                -MigratorImage $using:migratorImage -PostgresImage $using:postgresImage
+                -MigratorImage $using:migratorImage -PostgresImage $using:postgresImage `
+                -RedisImage $using:redisImage -RabbitImage $using:rabbitImage
         }
     }
 
@@ -265,6 +247,7 @@ try {
         Wait-Routing $ids
         Test-DatabaseRecovery $postgres $ids
         Test-Recovery $ids
+        & (Join-Path $PSScriptRoot 'Test-Messaging.ps1') -ProjectName $project
         if ((docker @compose ps -q proxy) -ne $proxy) {
             throw 'The proxy was replaced during the recovery test.'
         }
@@ -296,6 +279,7 @@ catch {
 }
 finally {
     try {
+        if ($proxyClient) { $proxyClient.Dispose() }
         # Only this run's randomly named project owns these resources.
         docker @compose down --remove-orphans --volumes --rmi local
         $projectFilter = "label=com.docker.compose.project=$project"

@@ -44,7 +44,7 @@
         "tags": [
           "Health"
         ],
-        "summary": "Check that the host is running and can reach the expected database schema.",
+        "summary": "Check the running host, database access and shared Data Protection key ring.",
         "operationId": "GetReadiness",
         "responses": {
           "200": {

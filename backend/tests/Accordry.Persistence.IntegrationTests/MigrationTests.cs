@@ -1,5 +1,8 @@
 using System.Data;
+using Accordry.Migrator;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Xunit;
 
@@ -17,12 +20,36 @@ public sealed class MigrationTests
         await using AccordryDbContext second = fixture.CreateContext();
         Assert.Empty(await first.Database.GetAppliedMigrationsAsync(token));
 
-        await Task.WhenAll(DatabaseMigration.ApplyAsync(first, token), DatabaseMigration.ApplyAsync(second, token));
+        await Task.WhenAll(DatabaseMigration.ApplyAsync(first, fixture.Keys, token), DatabaseMigration.ApplyAsync(second, fixture.Keys, token));
 
         await using AccordryDbContext verifier = fixture.CreateContext();
         await AssertMigratedAsync(verifier, token);
-        await DatabaseMigration.ApplyAsync(verifier, token);
+        await DatabaseMigration.ApplyAsync(verifier, fixture.Keys, token);
         await AssertMigratedAsync(verifier, token);
+        Assert.Single(await verifier.DataProtectionKeys.Select(key => key.Id).ToListAsync(token));
+    }
+
+    [Fact]
+    public async Task UpgradePreservesExistingDataAndGrantsRuntimeAccess()
+    {
+        using CancellationTokenSource timeout = CreateTimeout();
+        CancellationToken token = timeout.Token;
+        await using PostgresFixture fixture = await PostgresFixture.StartAsync(token);
+        await using var baseline = new AccordryDbContext(new DbContextOptionsBuilder<AccordryDbContext>()
+            .UseNpgsql(fixture.MigratorConnectionString).Options);
+        await baseline.Database.MigrateAsync("20261218151852_Baseline", token);
+        await using var probe = new ProbeContext(fixture.MigratorConnectionString);
+        await probe.GetService<IRelationalDatabaseCreator>().CreateTablesAsync(token);
+        probe.Add(new Probe { Id = 17 });
+        await probe.SaveChangesAsync(token);
+
+        await using AccordryDbContext migrator = fixture.CreateContext();
+        await DatabaseMigration.ApplyAsync(migrator, fixture.Keys, token);
+        await AssertMigratedAsync(migrator, token);
+        Assert.True(await probe.Set<Probe>().AnyAsync(item => item.Id == 17, token));
+        await using var runtime = new AccordryDbContext(new DbContextOptionsBuilder<AccordryDbContext>()
+            .UseNpgsql(fixture.ApiConnectionString).Options);
+        Assert.False(await runtime.Users.AnyAsync(token));
     }
 
     [Fact]
@@ -34,7 +61,7 @@ public sealed class MigrationTests
         await fixture.CreateSchemaAsAdministratorAsync(token);
         await using AccordryDbContext migrator = fixture.CreateContext();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseMigration.ApplyAsync(migrator, token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseMigration.ApplyAsync(migrator, fixture.Keys, token));
 
         Assert.Empty(await migrator.Database.GetAppliedMigrationsAsync(token));
     }
@@ -51,11 +78,11 @@ public sealed class MigrationTests
         Assert.True(await runtime.Database.CanConnectAsync(token));
 
         PostgresException denied = await Assert.ThrowsAsync<PostgresException>(
-            () => DatabaseMigration.ApplyAsync(runtime, token));
+            () => DatabaseMigration.ApplyAsync(runtime, fixture.Keys, token));
 
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
         Assert.Empty(await migrator.Database.GetAppliedMigrationsAsync(token));
-        await DatabaseMigration.ApplyAsync(migrator, token);
+        await DatabaseMigration.ApplyAsync(migrator, fixture.Keys, token);
         await AssertMigratedAsync(migrator, token);
     }
 

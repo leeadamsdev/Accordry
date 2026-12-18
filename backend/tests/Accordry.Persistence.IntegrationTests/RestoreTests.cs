@@ -1,5 +1,6 @@
 using System.Net;
 using Accordry.Api.IntegrationTests;
+using Accordry.Migrator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -18,7 +19,7 @@ public sealed class RestoreTests
         CancellationToken token = timeout.Token;
         await using PostgresFixture fixture = await PostgresFixture.StartAsync(token);
         await using AccordryDbContext source = fixture.CreateContext();
-        await DatabaseMigration.ApplyAsync(source, token);
+        await DatabaseMigration.ApplyAsync(source, fixture.Keys, token);
         IEnumerable<string> history = await source.Database.GetAppliedMigrationsAsync(token);
         Assert.NotEmpty(history);
 
@@ -27,7 +28,8 @@ public sealed class RestoreTests
 
         // The original database is ready. Prove the API actually targets the separate copy.
         var runtime = new NpgsqlConnectionStringBuilder(fixture.ApiConnectionString) { Database = "restored" };
-        await using var api = new ApiProcess(runtime.ConnectionString);
+        var settings = new Dictionary<string, string> { ["DataProtection__CertificatePath"] = fixture.CertificatePath };
+        await using var api = new ApiProcess(runtime.ConnectionString, settings);
         var readiness = new Uri(await api.GetAddressAsync(token), "/health/ready");
         using HttpClient client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
         using HttpResponseMessage before = await client.GetAsync(readiness, token);

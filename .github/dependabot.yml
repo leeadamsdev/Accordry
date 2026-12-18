@@ -5,6 +5,8 @@ updates:
       - /backend
       - /infrastructure/postgres
       - /infrastructure/haproxy
+      - /infrastructure/redis
+      - /infrastructure/rabbitmq
     schedule:
       interval: weekly
 

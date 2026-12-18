@@ -1,14 +1,16 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-    Scans the four stack images without granting the scanner Docker access.
+    Scans the stack images without granting the scanner Docker access.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $ApiImage,
     [Parameter(Mandatory)][string] $ProxyImage,
     [Parameter(Mandatory)][string] $MigratorImage,
-    [Parameter(Mandatory)][string] $PostgresImage
+    [Parameter(Mandatory)][string] $PostgresImage,
+    [Parameter(Mandatory)][string] $RedisImage,
+    [Parameter(Mandatory)][string] $RabbitImage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,6 +99,8 @@ try {
     $fixed += Test-Image 'Migrator' $MigratorImage
     $fixed += Test-Image 'PostgreSQL' $PostgresImage
     $fixed += Test-Image 'HAProxy' $ProxyImage
+    $fixed += Test-Image 'Redis' $RedisImage
+    $fixed += Test-Image 'RabbitMQ' $RabbitImage
     if ($fixed) {
         throw "Found $fixed high or critical vulnerabilities with available fixes."
     }
