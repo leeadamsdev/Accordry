@@ -1,0 +1,11 @@
+**
+!global.json
+!NuGet.Config
+!Directory.Build.props
+!Directory.Packages.props
+!backend/src/Accordry.Api/Accordry.Api.csproj
+!backend/src/Accordry.Api/packages.lock.json
+!backend/src/Accordry.Api/appsettings.json
+!backend/src/Accordry.Api/**/*.cs
+**/obj/
+**/bin/

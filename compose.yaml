@@ -1,0 +1,37 @@
+# docker compose up --build
+# Check http://127.0.0.1:8080/health/ready and stop with docker compose down.
+# For parallel checkouts, choose a unique COMPOSE_PROJECT_NAME and ACCORDRY_PORT.
+x-runtime: &runtime
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:size=32m,mode=1777,nosuid,nodev,noexec
+  stop_grace_period: 30s
+
+services:
+  api:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: backend/src/Accordry.Api/Dockerfile
+    scale: 2
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+
+  proxy:
+    <<: *runtime
+    build: ./infrastructure/haproxy
+    user: haproxy
+    ports:
+      - target: 8080
+        host_ip: 127.0.0.1
+        published: "${ACCORDRY_PORT:-8080}"
+    volumes:
+      - type: bind
+        source: ./infrastructure/haproxy/haproxy.cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+        read_only: true
+        bind:
+          create_host_path: false

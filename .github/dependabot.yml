@@ -1,5 +1,17 @@
 version: 2
 updates:
+  - package-ecosystem: docker
+    directories:
+      - /backend/src/Accordry.Api
+      - /infrastructure/haproxy
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+
   - package-ecosystem: nuget
     directory: /
     schedule:

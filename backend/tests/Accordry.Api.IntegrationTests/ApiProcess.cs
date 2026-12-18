@@ -6,6 +6,7 @@ namespace Accordry.Api.IntegrationTests;
 internal sealed class ApiProcess : IAsyncDisposable
 {
     private readonly Process _process;
+    private Task _drainOutput = Task.CompletedTask;
 
     public ApiProcess()
     {
@@ -45,6 +46,8 @@ internal sealed class ApiProcess : IAsyncDisposable
                 && Uri.TryCreate(address.GetString(), UriKind.Absolute, out Uri? uri)
                 && uri.Scheme == Uri.UriSchemeHttp && uri.Host == "127.0.0.1")
             {
+                // Keep the output pipe flowing for the rest of the child process's lifetime.
+                _drainOutput = _process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
                 return uri;
             }
         }
@@ -55,6 +58,7 @@ internal sealed class ApiProcess : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         using (_process)
+        using (_process.StandardOutput)
         {
             if (!_process.HasExited)
             {
@@ -63,6 +67,7 @@ internal sealed class ApiProcess : IAsyncDisposable
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await _process.WaitForExitAsync(timeout.Token);
+            await _drainOutput.WaitAsync(timeout.Token);
         }
     }
 }
