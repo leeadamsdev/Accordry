@@ -14,5 +14,8 @@
 !backend/src/Accordry.Migrator/Accordry.Migrator.csproj
 !backend/src/Accordry.Migrator/packages.lock.json
 !backend/src/Accordry.Migrator/**/*.cs
+!backend/src/Accordry.Worker/Accordry.Worker.csproj
+!backend/src/Accordry.Worker/packages.lock.json
+!backend/src/Accordry.Worker/**/*.cs
 **/obj/
 **/bin/

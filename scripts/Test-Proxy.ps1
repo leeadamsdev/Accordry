@@ -85,21 +85,27 @@ function Test-ProxyAuthentication {
         $request.Dispose()
     }
 
-    $body = @{ email = 'probe@example.test'; password = [guid]::NewGuid().ToString('N') } | ConvertTo-Json
-    foreach ($route in 'register', 'login') {
+    foreach ($route in 'register', 'resend-verification', 'login', 'verify-email') {
+        $fields = @{ email = 'probe@example.test' }
+        if ($route -eq 'verify-email') { $fields = @{ token = 'invalid' } }
+        if ($route -in 'login', 'verify-email') { $fields.password = [guid]::NewGuid().ToString('N') }
+        $body = $fields | ConvertTo-Json
         $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, "/api/v1/auth/$route")
         $response = $null
         try {
             $request.Headers.Add('X-CSRF-Token', [string] $payload.token)
             $request.Content = [Net.Http.StringContent]::new($body, [Text.Encoding]::UTF8, 'application/json')
             $response = $proxyClient.Send($request)
-            if ($route -eq 'register') { Assert-ProxyProblem $response 403 'forbidden' }
-            else { Assert-ProxyProblem $response 401 'unauthorised' }
+            switch ($route) {
+                'login' { Assert-ProxyProblem $response 401 'unauthorised' }
+                'verify-email' { Assert-ProxyProblem $response 400 'invalid_verification_token' }
+                default { Assert-ProxyProblem $response 403 'forbidden' }
+            }
         }
         finally {
             if ($response) { $response.Dispose() }
             $request.Dispose()
         }
     }
-    Write-Host 'Verified CSRF, disabled registration and sign-in rejection through HAProxy.'
+    Write-Host 'Verified CSRF, disabled registration and resend, invalid links and sign-in rejection through HAProxy.'
 }

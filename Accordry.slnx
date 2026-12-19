@@ -4,6 +4,7 @@
     <Project Path="backend/src/Accordry.Api/Accordry.Api.csproj" />
     <Project Path="backend/src/Accordry.Migrator/Accordry.Migrator.csproj" />
     <Project Path="backend/src/Accordry.Persistence/Accordry.Persistence.csproj" />
+    <Project Path="backend/src/Accordry.Worker/Accordry.Worker.csproj" />
   </Folder>
   <Folder Name="/backend/tests/">
     <Project Path="backend/tests/Accordry.Api.IntegrationTests/Accordry.Api.IntegrationTests.csproj" />

@@ -4,6 +4,7 @@ using Accordry.Persistence;
 using Accordry.Persistence.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Validation;
 using Npgsql;
 
@@ -37,11 +38,16 @@ internal sealed class AbsentAccount(IPasswordHasher<Account> hasher)
     }
 }
 
-internal sealed class AccountCredentials(UserManager<Account> manager, AccordryDbContext db, AbsentAccount absent)
+internal sealed class AccountCredentials(UserManager<Account> manager, AccordryDbContext db, AbsentAccount absent,
+    EmailVerification verification)
 {
+    public const int MinimumPasswordLength = 15;
+    public const int MaximumPasswordLength = 128;
+
     public static bool IsValidPassword(string password)
     {
-        return password.EnumerateRunes().Count() is >= 15 and <= 128 && !string.IsNullOrWhiteSpace(password);
+        return password.EnumerateRunes().Count() is >= MinimumPasswordLength and <= MaximumPasswordLength
+            && !string.IsNullOrWhiteSpace(password);
     }
 
     public string NormaliseEmail(string email)
@@ -49,14 +55,22 @@ internal sealed class AccountCredentials(UserManager<Account> manager, AccordryD
         return manager.NormalizeEmail(email) ?? throw new InvalidOperationException("No email normaliser.");
     }
 
-    public async Task RegisterAsync(Credentials input)
+    public async Task RegisterAsync(string email, CancellationToken token)
     {
-        var account = new Account { Id = Guid.CreateVersion7(), UserName = Guid.NewGuid().ToString("N"), Email = input.Email };
+        var account = new Account { Id = Guid.CreateVersion7(), UserName = Guid.NewGuid().ToString("N"), Email = email };
+        // Identity saves the new account and generates its security stamp before we can issue a link.
+        await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(token);
         db.AddAuthenticationEvent("registration", "created", account.Id);
         try
         {
-            IdentityResult result = await manager.CreateAsync(account, input.Password);
-            if (!result.Succeeded && result.Errors.Any(error => error.Code != nameof(IdentityErrorDescriber.DuplicateEmail)))
+            IdentityResult result = await manager.CreateAsync(account);
+            if (result.Succeeded)
+            {
+                verification.Queue(account);
+                await db.SaveChangesAsync(token);
+                await transaction.CommitAsync(token);
+            }
+            else if (result.Errors.Any(error => error.Code != nameof(IdentityErrorDescriber.DuplicateEmail)))
             {
                 throw new InvalidOperationException("Account registration failed Identity validation.");
             }
@@ -71,14 +85,15 @@ internal sealed class AccountCredentials(UserManager<Account> manager, AccordryD
     public async Task<Account?> AuthenticateAsync(Credentials input)
     {
         Account? account = await manager.FindByEmailAsync(input.Email);
-        if (account?.PasswordHash is null)
+        // Identity can rehash a matching legacy password and rotate the stamp on a rejected login.
+        if (account is not { EmailConfirmed: true, PasswordHash: not null })
         {
             absent.Verify(input.Password);
             return null;
         }
 
         bool matches = await manager.CheckPasswordAsync(account, input.Password);
-        return matches && account.EmailConfirmed && account.DisabledAt is null && account.SecurityStamp is not null
+        return matches && account.DisabledAt is null && account.SecurityStamp is not null
             && !account.TwoFactorEnabled && !await manager.IsLockedOutAsync(account) ? account : null;
     }
 }

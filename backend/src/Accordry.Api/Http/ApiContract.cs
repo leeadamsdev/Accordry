@@ -14,11 +14,7 @@ internal static class ApiContract
             options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1;
             options.AddSchemaTransformer((schema, context, _) =>
             {
-                if (context.JsonTypeInfo.Type == typeof(ApiProblem))
-                {
-                    schema.Required?.Remove("errors");
-                }
-
+                ApplySchemaRules(schema, context.JsonTypeInfo.Type);
                 return Task.CompletedTask;
             });
             options.AddOperationTransformer((operation, context, _) =>
@@ -58,6 +54,21 @@ internal static class ApiContract
                 return Task.CompletedTask;
             });
         });
+    }
+
+    private static void ApplySchemaRules(OpenApiSchema schema, Type type)
+    {
+        if (type == typeof(ApiProblem))
+        {
+            schema.Required?.Remove("errors");
+        }
+        else if (type == typeof(VerifyEmailRequest) && schema.Properties?["password"] is OpenApiSchema password)
+        {
+            // OpenAPI counts Unicode code points. The binding limit counts UTF-16 code units.
+            password.MinLength = AccountCredentials.MinimumPasswordLength;
+            password.MaxLength = AccountCredentials.MaximumPasswordLength;
+            password.Description = "Include at least one non-whitespace character.";
+        }
     }
 
     private static void AddBrowserContract(OpenApiOperation operation, OpenApiOperationTransformerContext context)

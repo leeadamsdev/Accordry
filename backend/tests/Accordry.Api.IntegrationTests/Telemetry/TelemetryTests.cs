@@ -3,10 +3,6 @@ using System.Text;
 using System.Text.Json;
 using Accordry.Api.Telemetry;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Accordry.Api.IntegrationTests.Telemetry;
@@ -39,9 +35,8 @@ public sealed class TelemetryTests
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var log = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var traces = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var metrics = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using WebApplication collector = CreateCollector(traces, metrics);
+        var capture = new RejectingCollector("http.response.status_code", "http.response.status_code");
+        await using WebApplication collector = capture.CreateServer();
         await collector.StartAsync(timeout.Token);
         var settings = new Dictionary<string, string>
         {
@@ -68,10 +63,10 @@ public sealed class TelemetryTests
         Assert.Equal(HttpStatusCode.OK, probe.StatusCode);
         await SendRequestAsync(client, method, path, timeout.Token);
         AssertRequestLog(await log.Task.WaitAsync(timeout.Token), expectedMethod);
-        byte[] tracePayload = await traces.Task.WaitAsync(timeout.Token);
+        byte[] tracePayload = await capture.Traces.Task.WaitAsync(timeout.Token);
         Assert.Contains(TraceId, Convert.ToHexStringLower(tracePayload), StringComparison.Ordinal);
         AssertSafePayload(tracePayload, "http.response.status_code");
-        AssertSafePayload(await metrics.Task.WaitAsync(timeout.Token), "http.server.request.duration");
+        AssertSafePayload(await capture.Metrics.Task.WaitAsync(timeout.Token), "http.server.request.duration");
 
         using HttpResponseMessage afterFailure = await client.GetAsync("/health/live", timeout.Token);
         Assert.Equal(HttpStatusCode.OK, afterFailure.StatusCode);
@@ -115,32 +110,5 @@ public sealed class TelemetryTests
         Assert.Contains(signal, text, StringComparison.Ordinal);
         Assert.DoesNotContain(Sensitive, text, StringComparison.Ordinal);
         Assert.DoesNotContain("/health/live", text, StringComparison.Ordinal);
-    }
-
-    private static WebApplication CreateCollector(TaskCompletionSource<byte[]> traces, TaskCompletionSource<byte[]> metrics)
-    {
-        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
-        builder.Configuration.Sources.Clear();
-        builder.Configuration.AddInMemoryCollection();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 1024 * 1024);
-        builder.Logging.ClearProviders();
-        WebApplication app = builder.Build();
-        app.MapPost("/collector/v1/traces", context => RejectAsync(context, traces));
-        app.MapPost("/collector/v1/metrics", context => RejectAsync(context, metrics));
-        return app;
-    }
-
-    private static async Task RejectAsync(HttpContext context, TaskCompletionSource<byte[]> capture)
-    {
-        using var body = new MemoryStream();
-        await context.Request.Body.CopyToAsync(body, context.RequestAborted);
-        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-        await context.Response.CompleteAsync();
-        // A collector can receive a resource-only metrics batch before the first request completes.
-        if (body.GetBuffer().AsSpan(0, (int)body.Length).IndexOf("http.response.status_code"u8) >= 0)
-        {
-            capture.TrySetResult(body.ToArray());
-        }
     }
 }

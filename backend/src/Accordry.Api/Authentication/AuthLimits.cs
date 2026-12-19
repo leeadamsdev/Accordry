@@ -5,20 +5,32 @@ using StackExchange.Redis;
 
 namespace Accordry.Api.Authentication;
 
+internal enum AuthOperation
+{
+    Register,
+    Login,
+    Verify,
+    Resend
+}
+
 internal sealed class AuthLimits(IDatabase redis)
 {
-    public Task<int> CheckAddressAsync(IPAddress address, bool registration, CancellationToken token)
+    public Task<int> CheckAddressAsync(IPAddress address, AuthOperation operation, CancellationToken token)
     {
-        string operation = registration ? "register" : "login";
-        RedisKey key = $"accordry:limit:v1:{operation}:{Digest(address.MapToIPv6().ToString())}";
-        return EvaluateAsync(RedisScripts.RateLimit, key, registration ? 10 : 30, token);
+        int limit = operation is AuthOperation.Register or AuthOperation.Resend ? 10 : 30;
+        RedisKey key = $"accordry:limit:v1:{operation.ToString().ToLowerInvariant()}:{Digest(address.MapToIPv6().ToString())}";
+        return EvaluateAsync(RedisScripts.RateLimit, key, limit, token);
     }
 
-    public Task<int> CheckEmailAsync(string normalised, bool registration, CancellationToken token)
+    public Task<int> CheckEmailAsync(string normalised, AuthOperation operation, CancellationToken token)
     {
-        return registration
-            ? EvaluateAsync(RedisScripts.RateLimit, $"accordry:limit:v1:signup:{Digest(normalised)}", 5, token)
-            : EvaluateAsync(RedisScripts.LoginAttempts, LoginKey(normalised), "reserve", token);
+        return operation switch
+        {
+            AuthOperation.Register => EvaluateAsync(RedisScripts.RateLimit, $"accordry:limit:v1:signup:{Digest(normalised)}", 5, token),
+            AuthOperation.Resend => EvaluateAsync(RedisScripts.RateLimit, $"accordry:limit:v1:resend-email:{Digest(normalised)}", 1, token),
+            AuthOperation.Login => EvaluateAsync(RedisScripts.LoginAttempts, LoginKey(normalised), "reserve", token),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
     }
 
     public async Task ReleaseAsync(string normalised, CancellationToken token)

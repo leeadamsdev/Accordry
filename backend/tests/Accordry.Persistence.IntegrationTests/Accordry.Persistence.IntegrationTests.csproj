@@ -10,9 +10,13 @@
     <ProjectReference Include="../../src/Accordry.Api/Accordry.Api.csproj" />
     <ProjectReference Include="../../src/Accordry.Migrator/Accordry.Migrator.csproj" />
     <ProjectReference Include="../../src/Accordry.Persistence/Accordry.Persistence.csproj" />
+    <ProjectReference Include="../../src/Accordry.Worker/Accordry.Worker.csproj" />
     <Compile Include="../Accordry.Api.IntegrationTests/ApiProcess.cs" Link="ApiProcess.cs" />
+    <Compile Include="../Accordry.Api.IntegrationTests/Telemetry/RejectingCollector.cs" Link="Telemetry/RejectingCollector.cs" />
     <None Include="../../../infrastructure/postgres/Dockerfile" Link="postgres.Dockerfile" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../infrastructure/postgres/provision.sh" Link="provision.sh" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../infrastructure/rabbitmq/Dockerfile" Link="rabbitmq.Dockerfile" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../infrastructure/mailpit/Dockerfile" Link="mailpit.Dockerfile" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../infrastructure/redis/Dockerfile" Link="redis.Dockerfile" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

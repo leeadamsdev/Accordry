@@ -8,9 +8,11 @@ param(
     [Parameter(Mandatory)][string] $ApiImage,
     [Parameter(Mandatory)][string] $ProxyImage,
     [Parameter(Mandatory)][string] $MigratorImage,
+    [Parameter(Mandatory)][string] $WorkerImage,
     [Parameter(Mandatory)][string] $PostgresImage,
     [Parameter(Mandatory)][string] $RedisImage,
-    [Parameter(Mandatory)][string] $RabbitImage
+    [Parameter(Mandatory)][string] $RabbitImage,
+    [Parameter(Mandatory)][string] $MailpitImage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,7 +73,7 @@ function Test-Image([string] $Name, [string] $Image) {
         throw "$Name scan returned no operating system inventory."
     }
 
-    if ($Name -in 'API', 'Migrator' -and 'dotnet-core' -notin $report.Results.Type) {
+    if ($Name -in 'API', 'Migrator', 'Worker' -and 'dotnet-core' -notin $report.Results.Type) {
         throw "Trivy did not detect the .NET runtime in $Name."
     }
 
@@ -97,10 +99,12 @@ try {
     docker @runtime $scanner @options --download-db-only 2>&1 | ForEach-Object { Write-Host $_ }
     $fixed = Test-Image 'API' $ApiImage
     $fixed += Test-Image 'Migrator' $MigratorImage
+    $fixed += Test-Image 'Worker' $WorkerImage
     $fixed += Test-Image 'PostgreSQL' $PostgresImage
     $fixed += Test-Image 'HAProxy' $ProxyImage
     $fixed += Test-Image 'Redis' $RedisImage
     $fixed += Test-Image 'RabbitMQ' $RabbitImage
+    $fixed += Test-Image 'Mailpit' $MailpitImage
     if ($fixed) {
         throw "Found $fixed high or critical vulnerabilities with available fixes."
     }

@@ -16,7 +16,7 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218202209_AuthenticationEvents";
+    public override string LastMigrationId => "20261219134900_PendingEmailVerification";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -28,7 +28,7 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-        modelBuilder.Entity("Accordry.Persistence.Account", b =>
+        modelBuilder.Entity("Accordry.Persistence.Authentication.Account", b =>
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
@@ -117,7 +117,7 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("accounts", "accordry");
             });
 
-        modelBuilder.Entity("Accordry.Persistence.AuthenticationEvent", b =>
+        modelBuilder.Entity("Accordry.Persistence.Authentication.AuthenticationEvent", b =>
             {
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid")
@@ -146,6 +146,126 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("authentication_events", "accordry");
+            });
+
+        modelBuilder.Entity("Accordry.Persistence.Authentication.PendingVerification", b =>
+            {
+                b.Property<Guid>("AccountId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("account_id");
+
+                b.Property<Guid>("DeliveryId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("delivery_id");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("expires_at");
+
+                b.Property<DateTimeOffset>("RequestedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("requested_at");
+
+                b.HasKey("AccountId");
+
+                b.HasIndex("DeliveryId")
+                    .IsUnique();
+
+                b.ToTable("pending_verifications", "accordry");
+            });
+
+        modelBuilder.Entity("Accordry.Persistence.Messaging.DeliveryReplay", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<string>("Actor")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("actor");
+
+                b.Property<Guid>("DeliveryId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("delivery_id");
+
+                b.Property<DateTimeOffset>("OccurredAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("occurred_at");
+
+                b.HasKey("Id");
+
+                b.ToTable("delivery_replays", "accordry");
+            });
+
+        modelBuilder.Entity("Accordry.Persistence.Messaging.OutboxEntry", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("integer")
+                    .HasColumnName("attempts");
+
+                b.Property<DateTimeOffset?>("AvailableAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("available_at");
+
+                b.Property<Guid?>("ClaimId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("claim_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<int>("EmailAttempts")
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("email_attempts");
+
+                b.Property<Guid?>("EmailClaimId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("email_claim_id");
+
+                b.Property<DateTimeOffset?>("EmailDueAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("email_due_at");
+
+                b.Property<string>("EmailState")
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)")
+                    .HasColumnName("email_state");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("expires_at");
+
+                b.Property<byte[]>("ProtectedEmail")
+                    .HasColumnType("bytea")
+                    .HasColumnName("protected_email");
+
+                b.Property<DateTimeOffset?>("ReceivedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("received_at");
+
+                b.Property<string>("State")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)")
+                    .HasColumnName("state");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AvailableAt", "Id");
+
+                b.HasIndex("EmailDueAt", "Id");
+
+                b.HasIndex("State", "CreatedAt");
+
+                b.ToTable("delivery_outbox", "accordry");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>
@@ -246,9 +366,18 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("account_tokens", "accordry");
             });
 
+        modelBuilder.Entity("Accordry.Persistence.Authentication.PendingVerification", b =>
+            {
+                b.HasOne("Accordry.Persistence.Authentication.Account", null)
+                    .WithOne()
+                    .HasForeignKey("Accordry.Persistence.Authentication.PendingVerification", "AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<System.Guid>", b =>
             {
-                b.HasOne("Accordry.Persistence.Account", null)
+                b.HasOne("Accordry.Persistence.Authentication.Account", null)
                     .WithMany()
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -257,7 +386,7 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserLogin<System.Guid>", b =>
             {
-                b.HasOne("Accordry.Persistence.Account", null)
+                b.HasOne("Accordry.Persistence.Authentication.Account", null)
                     .WithMany()
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Cascade)
@@ -266,7 +395,7 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserToken<System.Guid>", b =>
             {
-                b.HasOne("Accordry.Persistence.Account", null)
+                b.HasOne("Accordry.Persistence.Authentication.Account", null)
                     .WithMany()
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Cascade)

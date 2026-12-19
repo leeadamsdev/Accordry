@@ -1,4 +1,4 @@
--- One fixed window per IP or registration email. Return the retry delay in milliseconds.
+-- One fixed window per operation and IP or email. Return the retry delay in milliseconds.
 local key = KEYS[1]
 local limit = tonumber(ARGV[1])
 local count = redis.call('INCR', key)

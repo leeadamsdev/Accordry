@@ -7,7 +7,8 @@
 param(
     [Parameter(Mandatory)]
     [ValidatePattern('^accordry-test-[0-9a-f]{32}$')]
-    [string] $ProjectName
+    [string] $ProjectName,
+    [Parameter(Mandatory)][scriptblock] $CheckApi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,11 +51,39 @@ function Assert-Isolation($Container, [string] $Service, [string] $Volume, [stri
     }
 
     $mounts = @($Container.Mounts | Where-Object Type -ne 'tmpfs')
+    $expected = @("${ProjectName}_$Volume")
+    if ($Service -eq 'rabbitmq') {
+        $expected += "${ProjectName}_rabbitmq-data"
+        $dataOwners = @(docker container ls -aq --no-trunc --filter "volume=${ProjectName}_rabbitmq-data")
+        if ($dataOwners.Count -ne 1 -or $dataOwners[0] -ne $Container.Id) {
+            throw 'RabbitMQ node storage must remain private.'
+        }
+    }
     $owners = @(docker container ls -aq --no-trunc --filter "volume=${ProjectName}_$Volume")
-    if ($mounts.Count -ne 1 -or $mounts[0].Name -ne "${ProjectName}_$Volume" -or
-        !$mounts[0].RW -or (Compare-Object $allowed $owners)) {
+    if ((Compare-Object $expected $mounts.Name) -or $false -in $mounts.RW -or (Compare-Object $allowed $owners)) {
         throw "Unexpected mounts of the $Service volume."
     }
+}
+
+function Test-Inbox([string] $Worker) {
+    $inbox = Get-HealthyContainer mailpit
+    $proxy = docker inspect --format '{{.Id}}' @(docker @compose ps -q proxy)
+    $network = (docker network inspect "${ProjectName}_mailpit" | ConvertFrom-Json)[0]
+    $members = @($network.Containers.PSObject.Properties.Name)
+    if (!$network.Internal -or (Compare-Object @($inbox.Id, $Worker, $proxy) $members) -or
+        @($inbox.NetworkSettings.Networks.PSObject.Properties.Name).Count -ne 1 -or
+        ($inbox.Mounts | Where-Object Type -ne 'tmpfs')) {
+        throw 'Mailpit requires a private network and ephemeral storage.'
+    }
+
+    $endpoint = docker @compose port proxy 8025
+    if ($endpoint -notmatch '^127\.0\.0\.1:[1-9]\d*$') { throw 'Expected a loopback inbox binding.' }
+    $uri = "http://$endpoint/api/v1/messages"
+    $messages = Invoke-RestMethod -Uri $uri -NoProxy -TimeoutSec 5
+    if ($messages.total -ne 0) { throw 'Expected an empty local inbox.' }
+    $untrusted = Invoke-WebRequest -Uri $uri -NoProxy -TimeoutSec 5 -Headers @{ Host = 'example.invalid' } -SkipHttpErrorCheck
+    if ($untrusted.StatusCode -ne 403) { throw 'Mailpit accepted an unrecognised host.' }
+    Write-Host 'Verified Mailpit isolation and loopback inbox access.'
 }
 
 function Test-RedisAccess([string] $Id) {
@@ -90,7 +119,10 @@ function Test-RabbitAccess([string] $Id) {
     $probe = @'
 set -eu
 rabbitmqctl -q authenticate_user accordry < /var/lib/rabbitmq/password | grep -qx Success
-for user in "" guest accordry; do
+test "$(stat -c '%g:%a' /run/credentials)" = 101:710
+test "$(stat -c '%g:%a' /run/credentials/password)" = 101:640
+rabbitmqctl -q authenticate_user accordry_worker < /run/credentials/password | grep -qx Success
+for user in "" guest accordry accordry_worker; do
     if rabbitmqctl -q authenticate_user "$user" "$user" >/dev/null 2>&1; then
         echo 'RabbitMQ accepted anonymous, guest or invalid credentials.' >&2
         exit 1
@@ -102,15 +134,34 @@ done
 '@
     docker exec $Id sh -c ($probe.Replace("`r", ''))
     $users = docker exec $Id rabbitmqctl -q list_users --formatter json | ConvertFrom-Json -NoEnumerate
-    if ($users.Count -ne 1 -or $users[0].user -ne 'accordry' -or $users[0].tags.Count) {
-        throw 'Expected only the unprivileged RabbitMQ account.'
+    if ((Compare-Object @('accordry', 'accordry_worker') $users.user) -or $users.tags) {
+        throw 'Expected only the two unprivileged RabbitMQ accounts.'
     }
     $permissions = docker exec $Id rabbitmqctl -q list_permissions -p accordry --formatter json |
         ConvertFrom-Json -NoEnumerate
-    if ($permissions.Count -ne 1 -or $permissions[0].user -ne 'accordry' -or
-        $permissions[0].configure -ne '^$' -or $permissions[0].read -ne '^$' -or $permissions[0].write -ne '^$') {
-        throw 'Expected no RabbitMQ resource grants before application integration.'
+    $bootstrap = $permissions | Where-Object user -eq accordry
+    $worker = $permissions | Where-Object user -eq accordry_worker
+    if ($permissions.Count -ne 2 -or $bootstrap.configure -ne '^$' -or $bootstrap.read -ne '^$' -or
+        $bootstrap.write -ne '^$' -or $worker.configure -ne '^accordry[.](delivery|dead)[.]v1$' -or
+        $worker.read -ne '^accordry[.]delivery[.]v1$' -or $worker.write -ne '^amq[.]default$') {
+        throw 'Unexpected RabbitMQ resource grants.'
     }
+}
+
+function Wait-Consumer([string] $Id) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    do {
+        $queues = docker exec $Id rabbitmqctl -q list_queues -p accordry name type durable consumers --formatter json |
+            ConvertFrom-Json -NoEnumerate
+        $delivery = $queues | Where-Object name -eq 'accordry.delivery.v1'
+        $dead = $queues | Where-Object name -eq 'accordry.dead.v1'
+        if ($queues.Count -eq 2 -and $delivery.type -eq 'quorum' -and $dead.type -eq 'quorum' -and
+            $delivery.durable -and $dead.durable -and $delivery.consumers -eq 1 -and $dead.consumers -eq 0) {
+            return
+        }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'Expected durable quorum queues with one delivery consumer.'
 }
 
 $replicas = @(docker @compose ps -q api)
@@ -119,7 +170,20 @@ $clients = @(docker inspect --format '{{.Id}}' @replicas)
 $redis = Get-HealthyContainer redis
 $rabbit = Get-HealthyContainer rabbitmq
 Assert-Isolation $redis redis redis-password $clients
-Assert-Isolation $rabbit rabbitmq rabbitmq-data
+$workerId = docker @compose ps -q worker
+$worker = docker inspect --format '{{.Id}}' $workerId
+Assert-Isolation $rabbit rabbitmq rabbitmq-password @($worker)
+Test-Inbox $worker
 Test-RedisAccess $redis.Id
 Test-RabbitAccess $rabbit.Id
-Write-Host 'Verified Redis and RabbitMQ isolation, authenticated access and rejection of unauthorised requests.'
+Wait-Consumer $rabbit.Id
+$started = docker inspect --format '{{.State.StartedAt}}' $worker
+docker @compose stop rabbitmq
+& $CheckApi $replicas
+docker @compose start rabbitmq
+$rabbit = Get-HealthyContainer rabbitmq
+Wait-Consumer $rabbit.Id
+if ($started -ne (docker inspect --format '{{.State.StartedAt}}' $worker)) {
+    throw 'The worker restarted during RabbitMQ recovery.'
+}
+Write-Host 'Verified Redis and RabbitMQ isolation, credentials, queue permissions and worker reconnection.'

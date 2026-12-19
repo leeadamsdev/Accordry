@@ -50,6 +50,11 @@ public sealed class OpenApiTests
     private static void AssertAuthenticationContract(JsonElement document)
     {
         JsonElement components = document.GetProperty("components");
+        JsonElement schemas = components.GetProperty("schemas");
+        Assert.False(schemas.GetProperty("RegistrationEmail").GetProperty("properties").TryGetProperty("password", out _));
+        JsonElement password = schemas.GetProperty("VerifyEmailRequest").GetProperty("properties").GetProperty("password");
+        Assert.Equal(15, password.GetProperty("minLength").GetInt32());
+        Assert.Equal(128, password.GetProperty("maxLength").GetInt32());
         JsonElement scheme = components.GetProperty("securitySchemes").GetProperty("session");
         Assert.Equal("cookie", scheme.GetProperty("in").GetString());
         Assert.Equal("__Host-Accordry", scheme.GetProperty("name").GetString());

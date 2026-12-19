@@ -11,7 +11,7 @@ internal static class IdentityServices
         {
             options.User.RequireUniqueEmail = true;
             options.SignIn.RequireConfirmedEmail = true;
-            options.Password.RequiredLength = 15;
+            options.Password.RequiredLength = AccountCredentials.MinimumPasswordLength;
             options.Password.RequireDigit = false;
             options.Password.RequireLowercase = false;
             options.Password.RequireUppercase = false;

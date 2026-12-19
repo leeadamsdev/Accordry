@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Accordry.Persistence.Authentication;
+using Accordry.Persistence.Messaging;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 using static Accordry.Persistence.IntegrationTests.Authentication.AuthHttp;
@@ -19,60 +20,57 @@ public sealed class AuthenticationTests
         await using var api = new AuthReplicas(postgres, redis);
         await api.StartAsync(token);
         using HttpClient client = api.CreateClient();
-        Credentials credentials = Credentials.Generate() with { Password = new string('a', 15) };
-        Credentials duplicate = credentials with { Email = credentials.Email.ToUpperInvariant() };
+        var credentials = Credentials.Generate();
+        var registration = new { credentials.Email };
+        var duplicate = new { Email = credentials.Email.ToUpperInvariant() };
         await AssertGetAsync(client, api.First, "me", HttpStatusCode.Unauthorized, token);
-        await AssertWriteAsync(client, api.First, "register", null, HttpStatusCode.Forbidden, token, credentials);
+        await AssertWriteAsync(client, api.First, "register", null, HttpStatusCode.Forbidden, token, registration);
         string csrf = await GetTokenAsync(client, api.First, token);
         await AssertInvalidInputsAsync(client, api.Second, csrf, credentials, token);
 
         await using AccordryDbContext db = postgres.CreateContext();
         Assert.False(await db.Users.AnyAsync(token));
         await Task.WhenAll(
-            AssertWriteAsync(client, api.First, "register", csrf, HttpStatusCode.Accepted, token, credentials),
+            AssertWriteAsync(client, api.First, "register", csrf, HttpStatusCode.Accepted, token, registration),
             AssertWriteAsync(client, api.Second, "register", csrf, HttpStatusCode.Accepted, token, duplicate));
         Account account = await db.Users.AsNoTracking().SingleAsync(token);
-        Assert.False(string.IsNullOrEmpty(account.PasswordHash));
-        Credentials replacement = duplicate with { Password = Credentials.Generate().Password };
-        await AssertWriteAsync(client, api.First, "register", csrf, HttpStatusCode.Accepted, token, replacement);
-        Account unchanged = await db.Users.AsNoTracking().SingleAsync(token);
-        Assert.True(account.PasswordHash == unchanged.PasswordHash, "Duplicate registration changed the password.");
+        Assert.Null(account.PasswordHash);
         Assert.False(account.EmailConfirmed);
         Assert.Equal(duplicate.Email, account.NormalizedEmail);
+        PendingVerification pending = await db.Set<PendingVerification>().SingleAsync(token);
+        Assert.Equal(account.Id, pending.AccountId);
+        Assert.Equal(pending.DeliveryId, (await db.Set<OutboxEntry>().SingleAsync(token)).Id);
         AuthenticationEvent created = await db.Set<AuthenticationEvent>().SingleAsync(token);
         Assert.Equal("registration", created.Action);
         Assert.Equal(account.Id, created.AccountId);
         await AssertWriteAsync(client, api.Second, "login", csrf, HttpStatusCode.Unauthorized, token, credentials);
         await AssertGetAsync(client, api.First, "me", HttpStatusCode.Unauthorized, token);
-        api.AssertLogsExclude(credentials.Email, credentials.Password, replacement.Password, csrf);
+        api.AssertLogsExclude(credentials.Email, credentials.Password, csrf);
     }
 
     private static async Task AssertInvalidInputsAsync(HttpClient client, Uri address, string csrf,
         Credentials credentials, CancellationToken token)
     {
-        object[] invalid = [
-            credentials with { Email = "a@ " },
-            credentials with { Email = "a b@example.test" },
-            credentials with { Email = "a@exam ple.test" },
-            credentials with { Email = "a\0@example.test" },
-            new { email = (string?)null, credentials.Password },
+        string?[] invalidEmails = [null, "a@ ", "a b@example.test", "a@exam ple.test", "a\0@example.test"];
+        foreach (string? email in invalidEmails)
+        {
+            await AssertWriteAsync(client, address, "register", csrf, HttpStatusCode.BadRequest, token, new { email });
+            await AssertWriteAsync(client, address, "login", csrf, HttpStatusCode.BadRequest, token,
+                new { email, credentials.Password });
+        }
+
+        await AssertWriteAsync(client, address, "register", csrf, HttpStatusCode.BadRequest, token, credentials);
+        await AssertWriteAsync(client, address, "register", csrf, HttpStatusCode.BadRequest, token,
+            new { credentials.Email, emailConfirmed = true });
+        object[] invalidLogins = [
             new { credentials.Email, password = (string?)null },
             new { credentials.Password },
             new { credentials.Email },
             new { credentials.Email, credentials.Password, emailConfirmed = true }
         ];
-        foreach (object body in invalid)
+        foreach (object body in invalidLogins)
         {
-            await AssertWriteAsync(client, address, "register", csrf, HttpStatusCode.BadRequest, token, body);
             await AssertWriteAsync(client, address, "login", csrf, HttpStatusCode.BadRequest, token, body);
-        }
-
-        // A supplementary character occupies two UTF-16 code units but counts as one code point.
-        string[] invalidPasswords = [new string('a', 13) + "\U0001F512", new string('a', 129), new string(' ', 15)];
-        foreach (string password in invalidPasswords)
-        {
-            await AssertWriteAsync(client, address, "register", csrf, HttpStatusCode.BadRequest, token,
-                credentials with { Password = password });
         }
     }
 
@@ -162,7 +160,7 @@ public sealed class AuthenticationTests
             client.DefaultRequestHeaders.Add("X-Forwarded-For", $"192.0.2.{i}");
             HttpStatusCode expected = i == 11 ? HttpStatusCode.TooManyRequests : HttpStatusCode.Accepted;
             await AssertWriteAsync(client, i % 2 == 0 ? api.First : api.Second, "register", csrf, expected, token,
-                Credentials.Generate());
+                new { Credentials.Generate().Email });
         }
     }
 }
