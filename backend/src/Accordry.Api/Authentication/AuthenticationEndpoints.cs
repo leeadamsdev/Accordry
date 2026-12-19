@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Mail;
 using System.Security.Cryptography;
 using Accordry.Api.Http;
 using Accordry.Persistence.Authentication;
@@ -18,11 +19,17 @@ internal static class AuthenticationEndpoints
         auth.MapGet("/csrf", GetToken).AllowAnonymous().WithName("GetCsrfToken")
             .Produces<CsrfToken>().WithAuthErrors(anonymous: true);
         auth.MapPost("/register", RegisterAsync).AllowAnonymous().WithName("RegisterAccount")
-            .WithSummary("Register an unconfirmed account when enabled. Passwords require 15–128 characters.")
-            .Produces(202).WithAuthErrors(anonymous: true, credentials: true);
+            .WithSummary("Request registration by email. Existing accounts are unchanged.")
+            .Produces(202).WithAuthErrors(anonymous: true, hasBody: true);
+        auth.MapPost("/verify-email", VerifyAsync).AllowAnonymous().WithName("VerifyEmail")
+            .WithSummary("Verify the email and set a 15–128 character password without signing in.")
+            .Produces(204).WithAuthErrors(anonymous: true, hasBody: true);
+        auth.MapPost("/resend-verification", ResendAsync).AllowAnonymous().WithName("ResendVerification")
+            .WithSummary("Request a fresh verification link. The response does not disclose account eligibility.")
+            .Produces(202).WithAuthErrors(anonymous: true, hasBody: true);
         auth.MapPost("/login", LoginAsync).AllowAnonymous().WithName("Login")
             .WithSummary("Start a new browser session and replace any current session.")
-            .Produces<AccountInfo>().WithAuthErrors(credentials: true);
+            .Produces<AccountInfo>().WithAuthErrors(hasBody: true);
         auth.MapGet("/me", (SessionCookie cookie) => cookie.Account)
             .WithName("GetCurrentAccount").WithAuthErrors();
         auth.MapGet("/sessions", (SessionCookie cookie, SessionStore sessions, CancellationToken token) =>
@@ -33,7 +40,7 @@ internal static class AuthenticationEndpoints
         auth.MapPost("/logout", LogoutAsync).WithName("Logout").Produces(204).WithAuthErrors();
     }
 
-    private static void WithAuthErrors(this RouteHandlerBuilder route, bool anonymous = false, bool credentials = false)
+    private static void WithAuthErrors(this RouteHandlerBuilder route, bool anonymous = false, bool hasBody = false)
     {
         route.Produces<ApiProblem>(403, "application/problem+json")
             .Produces<ApiProblem>(503, "application/problem+json")
@@ -43,7 +50,7 @@ internal static class AuthenticationEndpoints
             route.Produces<ApiProblem>(401, "application/problem+json");
         }
 
-        if (credentials)
+        if (hasBody)
         {
             route.Produces<ApiProblem>(400, "application/problem+json")
                 .Produces<ApiProblem>(413, "application/problem+json")
@@ -59,12 +66,30 @@ internal static class AuthenticationEndpoints
         return new CsrfToken(token);
     }
 
-    private static async Task<IResult> RegisterAsync(Credentials input, HttpContext context, AuthSettings settings,
+    private static async Task<IResult> RegisterAsync(RegistrationEmail input, HttpContext context, AuthSettings settings,
         AccountCredentials credentials, AuthLimits limits, CancellationToken token)
     {
         if (!settings.RegistrationEnabled)
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        string normalised = credentials.NormaliseEmail(input.Email);
+        if (await LimitAsync(context, limits, normalised, AuthOperation.Register, token) is { } rejection)
+        {
+            return rejection;
+        }
+
+        await credentials.RegisterAsync(input.Email, token);
+        return Results.Accepted();
+    }
+
+    private static async Task<IResult> VerifyAsync(VerifyEmailRequest input, HttpContext context,
+        EmailVerification verification, AuthLimits limits, CancellationToken token)
+    {
+        if (await LimitAsync(context, limits, null, AuthOperation.Verify, token) is { } rejection)
+        {
+            return rejection;
         }
 
         if (!AccountCredentials.IsValidPassword(input.Password))
@@ -75,13 +100,30 @@ internal static class AuthenticationEndpoints
             });
         }
 
+        if (await verification.ConfirmAsync(input, token))
+        {
+            return Results.NoContent();
+        }
+
+        await ApiProblemWriter.WriteResponseAsync(context, 400, "invalid_verification_token");
+        return Results.Empty;
+    }
+
+    private static async Task<IResult> ResendAsync(RegistrationEmail input, HttpContext context, AuthSettings settings,
+        AccountCredentials credentials, EmailVerification verification, AuthLimits limits, CancellationToken token)
+    {
+        if (!settings.RegistrationEnabled)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
         string normalised = credentials.NormaliseEmail(input.Email);
-        if (await LimitAsync(context, limits, normalised, true, token) is { } rejection)
+        if (await LimitAsync(context, limits, normalised, AuthOperation.Resend, token) is { } rejection)
         {
             return rejection;
         }
 
-        await credentials.RegisterAsync(input);
+        await verification.ResendAsync(normalised, token);
         return Results.Accepted();
     }
 
@@ -89,7 +131,7 @@ internal static class AuthenticationEndpoints
         AccountCredentials credentials, AuthLimits limits, SessionStore sessions, AuthenticationAudit audit, CancellationToken token)
     {
         string normalised = credentials.NormaliseEmail(input.Email);
-        if (await LimitAsync(context, limits, normalised, false, token) is { } rejection)
+        if (await LimitAsync(context, limits, normalised, AuthOperation.Login, token) is { } rejection)
         {
             return rejection;
         }
@@ -116,10 +158,10 @@ internal static class AuthenticationEndpoints
         return Results.Ok(new AccountInfo(account.Id.ToString("N"), email));
     }
 
-    private static async Task<IResult?> LimitAsync(HttpContext context, AuthLimits limits, string normalised,
-        bool registration, CancellationToken token)
+    private static async Task<IResult?> LimitAsync(HttpContext context, AuthLimits limits, string? normalised,
+        AuthOperation operation, CancellationToken token)
     {
-        if (normalised.Length > 256 || normalised.Any(character => char.IsControl(character) || char.IsWhiteSpace(character)))
+        if (normalised is not null && !ValidAddress(normalised, operation))
         {
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["Enter a valid email address."] });
         }
@@ -129,10 +171,10 @@ internal static class AuthenticationEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        int seconds = await limits.CheckAddressAsync(address, registration, token);
-        if (seconds == 0)
+        int seconds = await limits.CheckAddressAsync(address, operation, token);
+        if (seconds == 0 && normalised is not null)
         {
-            seconds = await limits.CheckEmailAsync(normalised, registration, token);
+            seconds = await limits.CheckEmailAsync(normalised, operation, token);
         }
 
         if (seconds == 0)
@@ -142,6 +184,13 @@ internal static class AuthenticationEndpoints
 
         context.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
         return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+    }
+
+    private static bool ValidAddress(string email, AuthOperation operation)
+    {
+        return email.Length <= 256 && !email.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))
+            && (operation == AuthOperation.Login || (MailAddress.TryCreate(email, out MailAddress? parsed)
+                && parsed.Address == email && Uri.CheckHostName(parsed.Host) != UriHostNameType.Unknown));
     }
 
     private static async Task<IResult> LogoutAsync(HttpContext context, SessionCookie cookie,

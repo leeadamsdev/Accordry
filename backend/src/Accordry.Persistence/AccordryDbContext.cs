@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Accordry.Persistence.Authentication;
+using Accordry.Persistence.Messaging;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -39,6 +40,15 @@ public sealed class AccordryDbContext(DbContextOptions<AccordryDbContext> option
         builder.Entity<IdentityUserLogin<Guid>>().ToTable("account_logins");
         builder.Entity<IdentityUserToken<Guid>>().ToTable("account_tokens");
         builder.Entity<DataProtectionKey>().ToTable("data_protection_keys");
+        OutboxEntry.Configure(builder);
+        builder.Entity<PendingVerification>(entry =>
+        {
+            entry.ToTable("pending_verifications");
+            entry.HasKey(item => item.AccountId);
+            entry.Property(item => item.AccountId).ValueGeneratedNever();
+            entry.HasOne<Account>().WithOne().HasForeignKey<PendingVerification>(item => item.AccountId);
+            entry.HasIndex(item => item.DeliveryId).IsUnique();
+        });
         builder.Entity<AuthenticationEvent>(entry =>
         {
             entry.ToTable("authentication_events");

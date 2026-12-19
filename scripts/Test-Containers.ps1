@@ -36,9 +36,20 @@ function Assert-DatabaseIsolation($Container, [string] $Service) {
     elseif ($Service -eq 'proxy') {
         $networks = @($Container.NetworkSettings.Networks.PSObject.Properties.Name)
         $volumes = @($Container.Mounts | Where-Object Type -eq 'volume')
-        if ($networks.Count -ne 1 -or $networks[0] -ne "${project}_default" -or
+        if ((Compare-Object @("${project}_default", "${project}_mailpit") $networks) -or
             $volumes.Count -ne 1 -or $volumes[0].Name -ne "${project}_proxy-tls") {
             throw 'Expected an isolated proxy with only its own TLS volume.'
+        }
+    }
+    elseif ($Service -eq 'worker') {
+        $networks = @($Container.NetworkSettings.Networks.PSObject.Properties.Name)
+        $mounts = @($Container.Mounts | Where-Object Type -ne 'tmpfs')
+        $database = $mounts | Where-Object Destination -eq '/run/credentials'
+        $broker = $mounts | Where-Object Destination -eq '/run/rabbitmq'
+        if ((Compare-Object @("${project}_database", "${project}_rabbitmq", "${project}_mailpit") $networks) -or
+            $mounts.Count -ne 3 -or $database.Name -ne "${project}_worker-password" -or $database.RW -or
+            $broker.Name -ne "${project}_rabbitmq-password" -or $broker.RW) {
+            throw 'Unexpected worker networks or credential mounts.'
         }
     }
     elseif ($Service -in 'api', 'migrator') {
@@ -47,7 +58,7 @@ function Assert-DatabaseIsolation($Container, [string] $Service) {
         $protection = @($mounts | Where-Object Destination -eq '/app/protection')
         $expected = 2
         if ($Service -eq 'api') {
-            $expected = 3
+            $expected = 4
             $redis = @($mounts | Where-Object Destination -eq '/run/redis')
             if ($redis.Count -ne 1 -or $redis[0].Name -ne "${project}_redis-password" -or $redis[0].RW) {
                 throw 'Expected a read-only Redis credential mount on the API.'
@@ -79,8 +90,8 @@ function Assert-ContainerSettings([string] $Id, [string] $Service) {
 
     if ($Service -eq 'proxy') {
         $bindings = @($container.NetworkSettings.Ports.PSObject.Properties | ForEach-Object Value | Where-Object { $_ })
-        if ($bindings.Count -ne 1 -or $bindings[0].HostIp -ne '127.0.0.1') {
-            throw 'Expected a single loopback proxy binding.'
+        if ($bindings.Count -ne 2 -or ($bindings.HostIp -ne '127.0.0.1')) {
+            throw 'Expected loopback bindings for the API and Mailpit inbox only.'
         }
     }
     elseif ($container.HostConfig.PublishAllPorts -or $container.HostConfig.PortBindings.PSObject.Properties.Name) {
@@ -88,6 +99,12 @@ function Assert-ContainerSettings([string] $Id, [string] $Service) {
     }
 
     Assert-DatabaseIsolation $container $Service
+    if ($Service -in 'api', 'worker') {
+        $keys = @($container.Mounts | Where-Object Destination -eq '/app/mail-keys')
+        if ($keys.Count -ne 1 -or $keys[0].Name -ne "${project}_mail-keys" -or $keys[0].RW -ne ($Service -eq 'api')) {
+            throw "Unexpected mail key mount for $Service."
+        }
+    }
     $user = switch ($Service) {
         'postgres' { '^postgres$' }
         'proxy' { '^haproxy$' }
@@ -159,7 +176,7 @@ function Assert-RecoveryGuard([string] $Database) {
 
 function Test-DatabaseRecovery([string] $Database, [string[]] $Ids) {
     $cluster = Get-ClusterIdentifier $Database
-    $started = docker inspect --format '{{.Id}} {{.State.StartedAt}}' @Ids $proxy $migrator
+    $started = docker inspect --format '{{.Id}} {{.State.StartedAt}}' @Ids $proxy $migrator $worker
     docker stop $Database | Out-Null
     Wait-Unavailable
 
@@ -171,9 +188,9 @@ function Test-DatabaseRecovery([string] $Database, [string[]] $Ids) {
     }
 
     Wait-Routing $Ids
-    $after = docker inspect --format '{{.Id}} {{.State.StartedAt}}' @Ids $proxy $migrator
+    $after = docker inspect --format '{{.Id}} {{.State.StartedAt}}' @Ids $proxy $migrator $worker
     if (Compare-Object $started $after) {
-        throw 'The database recovery restarted the API, proxy or migrator.'
+        throw 'The database recovery restarted the API, proxy, migrator or worker.'
     }
     Write-Host 'Verified database persistence and routing recovery without restarting the application.'
 }
@@ -218,10 +235,14 @@ function Test-RedisRecovery([string[]] $Ids) {
 
 $failure = $null
 $originalPort = $env:ACCORDRY_PORT
+$originalInboxPort = $env:ACCORDRY_MAILPIT_PORT
+$originalOrigin = $env:ACCORDRY_PUBLIC_ORIGIN
 $originalRegistration = $env:ACCORDRY_REGISTRATION_ENABLED
 try {
     # Docker allocates the host port atomically, even for concurrent test runs.
     $env:ACCORDRY_PORT = '0'
+    $env:ACCORDRY_MAILPIT_PORT = '0'
+    $env:ACCORDRY_PUBLIC_ORIGIN = 'https://127.0.0.1:8443'
     $env:ACCORDRY_REGISTRATION_ENABLED = 'false'
     $native = docker @compose --file (Join-Path $PSScriptRoot '../compose.native.yaml') config --format json | ConvertFrom-Json
     $ports = @($native.services.postgres.ports)
@@ -241,9 +262,13 @@ try {
     $ids = @(docker @compose ps -q api)
     $postgres = docker @compose ps -q postgres
     $migrator = docker @compose ps -a -q migrator
-    if (!$proxy -or !$postgres -or !$migrator -or $ids.Count -ne 2 -or $ids[0] -eq $ids[1]) {
-        throw 'Expected PostgreSQL, a migration job, a proxy and two distinct API replicas.'
+    $worker = docker @compose ps -q worker
+    $mailpit = docker @compose ps -q mailpit
+    if (!$proxy -or !$postgres -or !$migrator -or !$worker -or !$mailpit -or $ids.Count -ne 2 -or $ids[0] -eq $ids[1]) {
+        throw 'Expected PostgreSQL, a migration job, a worker, Mailpit, a proxy and two distinct API replicas.'
     }
+    Assert-ContainerSettings $worker 'worker'
+    Assert-ContainerSettings $mailpit 'mailpit'
     Assert-ContainerSettings $postgres 'postgres'
     Assert-RecoveryGuard $postgres
     Assert-ContainerSettings $migrator 'migrator'
@@ -262,22 +287,32 @@ try {
     $scanJob = $null
     if ($Scan) {
         $apiImage, $proxyImage, $migratorImage, $postgresImage = docker inspect --format '{{.Image}}' $ids[1] $proxy $migrator $postgres
-        $redisImage, $rabbitImage = docker inspect --format '{{.Image}}' @(docker @compose ps -q redis) @(docker @compose ps -q rabbitmq)
+        $redisImage, $rabbitImage, $workerImage = docker inspect --format '{{.Image}}' @(docker @compose ps -q redis) @(docker @compose ps -q rabbitmq) $worker
+        $mailpitImage = docker inspect --format '{{.Image}}' $mailpit
         $scanScript = Join-Path $PSScriptRoot 'Test-ContainerImages.ps1'
         $scanJob = Start-ThreadJob {
             & $using:scanScript -ApiImage $using:apiImage -ProxyImage $using:proxyImage `
                 -MigratorImage $using:migratorImage -PostgresImage $using:postgresImage `
-                -RedisImage $using:redisImage -RabbitImage $using:rabbitImage
+                -RedisImage $using:redisImage -RabbitImage $using:rabbitImage -WorkerImage $using:workerImage `
+                -MailpitImage $using:mailpitImage
         }
     }
 
     try {
         Wait-Routing $ids
+        if ((Get-Status '/api/v1/messages') -ne 404) { throw 'Inbox must be absent from the API listener.' }
         Test-ProxyAuthentication
         Test-RedisRecovery $ids
         Test-DatabaseRecovery $postgres $ids
         Test-Recovery $ids
-        & (Join-Path $PSScriptRoot 'Test-Messaging.ps1') -ProjectName $project
+        & (Join-Path $PSScriptRoot 'Test-Messaging.ps1') -ProjectName $project -CheckApi {
+            param([string[]] $Replicas)
+            Wait-Routing $Replicas
+        }
+        docker @compose stop worker
+        if ((docker inspect --format '{{.State.ExitCode}}' $worker) -ne '0') {
+            throw 'The worker did not shut down cleanly.'
+        }
         if ((docker @compose ps -q proxy) -ne $proxy) {
             throw 'The proxy was replaced during the recovery test.'
         }
@@ -300,7 +335,7 @@ catch {
     $failure = $_
     try {
         docker @compose ps -a
-        docker @compose logs --tail 30 proxy migrator
+        docker @compose logs --tail 30 proxy migrator worker
     }
     catch {
         Write-Warning "Failed to retrieve diagnostics for $project."
@@ -329,6 +364,8 @@ finally {
     }
     finally {
         $env:ACCORDRY_PORT = $originalPort
+        $env:ACCORDRY_MAILPIT_PORT = $originalInboxPort
+        $env:ACCORDRY_PUBLIC_ORIGIN = $originalOrigin
         $env:ACCORDRY_REGISTRATION_ENABLED = $originalRegistration
     }
 }

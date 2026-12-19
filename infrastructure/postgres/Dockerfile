@@ -7,6 +7,6 @@ RUN apk add --no-cache --upgrade busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl
 COPY --chmod=0555 start.sh /usr/local/bin/start-accordry
 COPY --chmod=0555 provision.sh /docker-entrypoint-initdb.d/10-provision.sh
 USER postgres
-RUN mkdir -p /tmp/accordry-api /tmp/accordry-migrator
+RUN mkdir -p /tmp/accordry-api /tmp/accordry-migrator /tmp/accordry-worker
 ENTRYPOINT ["start-accordry"]
 CMD ["postgres"]

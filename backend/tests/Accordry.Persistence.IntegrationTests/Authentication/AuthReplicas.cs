@@ -16,14 +16,16 @@ using Xunit;
 namespace Accordry.Persistence.IntegrationTests.Authentication;
 
 internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
-    int idleSeconds = 1800, int lifetimeSeconds = 43200) : IAsyncDisposable
+    int idleSeconds = 1800, int lifetimeSeconds = 43200, DirectoryInfo? mailKeys = null) : IAsyncDisposable
 {
     private readonly string _tlsPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pfx");
+    private readonly bool _ownsMailKeys = mailKeys is null;
     private readonly List<ApiProcess> _processes = [];
     private readonly ConcurrentQueue<string> _logs = new();
 
     public Uri First => Addresses[0];
     public Uri Second => Addresses[1];
+    public DirectoryInfo MailKeys { get; } = mailKeys ?? Directory.CreateTempSubdirectory();
     private Uri[] Addresses { get; set; } = [];
 
     public async Task StartAsync(CancellationToken token)
@@ -38,12 +40,12 @@ internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
         Assert.NotEqual(First, Second);
     }
 
-    public async Task ReplaceFirstAsync(CancellationToken token)
+    public async Task ReplaceFirstAsync(CancellationToken token, bool registrationEnabled = true)
     {
         ApiProcess original = _processes[0];
         _processes.RemoveAt(0);
         await original.DisposeAsync();
-        var replacement = new ApiProcess(postgres.ApiConnectionString, CreateSettings(), _logs.Enqueue);
+        var replacement = new ApiProcess(postgres.ApiConnectionString, CreateSettings(registrationEnabled), _logs.Enqueue);
         _processes.Insert(0, replacement);
         Addresses[0] = await GetAuthAddressAsync(replacement, token);
     }
@@ -62,7 +64,7 @@ internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
         });
     }
 
-    public async Task<Credentials> CreateAccountAsync()
+    public async Task<Credentials> CreateAccountAsync(bool confirmed = true)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -72,7 +74,7 @@ internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
         await using AsyncServiceScope scope = provider.CreateAsyncScope();
         UserManager<Account> users = scope.ServiceProvider.GetRequiredService<UserManager<Account>>();
         var credentials = Credentials.Generate();
-        var account = new Account { UserName = Guid.NewGuid().ToString("N"), Email = credentials.Email, EmailConfirmed = true };
+        var account = new Account { UserName = Guid.NewGuid().ToString("N"), Email = credentials.Email, EmailConfirmed = confirmed };
         Assert.True((await users.CreateAsync(account, credentials.Password)).Succeeded);
         return credentials;
     }
@@ -96,15 +98,24 @@ internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
         finally
         {
             File.Delete(_tlsPath);
+            if (_ownsMailKeys)
+            {
+                MailKeys.Delete(recursive: true);
+            }
         }
     }
 
-    private Dictionary<string, string> CreateSettings()
+    private Dictionary<string, string> CreateSettings(bool registrationEnabled = true)
     {
         Dictionary<string, string> settings = redis.ApiSettings(postgres.CertificatePath);
         settings["Auth__IdleSeconds"] = idleSeconds.ToString(CultureInfo.InvariantCulture);
         settings["Auth__LifetimeSeconds"] = lifetimeSeconds.ToString(CultureInfo.InvariantCulture);
-        settings["Auth__RegistrationEnabled"] = "true";
+        if (registrationEnabled)
+        {
+            settings["Auth__RegistrationEnabled"] = "true";
+            settings["Email__KeyDirectory"] = MailKeys.FullName;
+        }
+
         settings["Kestrel__Certificates__Default__Path"] = _tlsPath;
         return settings;
     }

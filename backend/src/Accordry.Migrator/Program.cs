@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Accordry.Migrator.DataProtection;
+using Accordry.Migrator.Messaging;
 using Accordry.Migrator.Migrations;
 using Accordry.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -31,15 +32,13 @@ try
     }
 
     timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
-    await MigrateAsync(configuration, seconds, timeout.Token);
-    Console.WriteLine("Accordry database migrations complete.");
-    return 0;
+    return await RunAsync(args, configuration, seconds, timeout.Token);
 }
 catch (Exception exception) when (exception.GetBaseException() is TimeoutException or OperationCanceledException)
 {
     Console.Error.WriteLine(shutdown.IsCancellationRequested
-        ? "Database migration cancelled."
-        : "Database migration timed out.");
+        ? "Database operation cancelled."
+        : "Database operation timed out.");
     return 1;
 }
 catch (KeyRingConfigurationException exception)
@@ -55,11 +54,11 @@ catch (CryptographicException)
 catch (Exception exception)
 {
     // Database exceptions may contain sensitive server or connection details.
-    Console.Error.WriteLine($"Migration failed ({exception.GetType().Name}, SQLSTATE {(exception as PostgresException)?.SqlState ?? "unavailable"}).");
+    Console.Error.WriteLine($"Database operation failed ({exception.GetType().Name}, SQLSTATE {(exception as PostgresException)?.SqlState ?? "unavailable"}).");
     return 1;
 }
 
-static async Task MigrateAsync(IConfiguration configuration, int timeoutSeconds, CancellationToken token)
+static async Task<int> RunAsync(string[] args, IConfiguration configuration, int timeoutSeconds, CancellationToken token)
 {
     DatabaseSettings settings = configuration.GetRequiredSection("Database").Get<DatabaseSettings>()
         ?? throw new InvalidOperationException("Missing Database configuration.");
@@ -70,7 +69,14 @@ static async Task MigrateAsync(IConfiguration configuration, int timeoutSeconds,
     var options = new DbContextOptionsBuilder<AccordryDbContext>();
     options.UseNpgsql(source).UseAsyncSeeding(RuntimePrivileges.ApplyAsync);
     await using var context = new AccordryDbContext(options.Options);
+    if (args.Length > 0)
+    {
+        return await DeliveryCommands.ExecuteAsync(context, args, token);
+    }
+
     var keys = KeyRingBootstrap.FromConfiguration(
         configuration["DataProtection:CertificatePath"], configuration["DataProtection:LocalCertificatePath"]);
     await DatabaseMigration.ApplyAsync(context, keys, token);
+    Console.WriteLine("Accordry database migrations complete.");
+    return 0;
 }

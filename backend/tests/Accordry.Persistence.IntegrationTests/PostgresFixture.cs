@@ -92,6 +92,11 @@ internal sealed class PostgresFixture : IAsyncDisposable
             .UseNpgsql(MigratorConnectionString).UseAsyncSeeding(RuntimePrivileges.ApplyAsync).Options);
     }
 
+    public Task<string> GetWorkerConnectionStringAsync(CancellationToken token)
+    {
+        return ReadConnectionStringAsync(_container, "worker", token);
+    }
+
     public async Task<string> RestoreCopyAsync(CancellationToken token)
     {
         const string archive = "/tmp/accordry.dump";

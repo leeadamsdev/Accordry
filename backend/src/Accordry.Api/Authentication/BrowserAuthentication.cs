@@ -24,6 +24,7 @@ internal static class BrowserAuthentication
         services.AddSingleton(provider => new AbsentAccount(
             new PasswordHasher<Account>(provider.GetRequiredService<IOptions<PasswordHasherOptions>>())));
         services.AddScoped<AccountCredentials>();
+        services.AddScoped<EmailVerification>();
         services.AddScoped<AuthenticationAudit>();
         services.AddScoped<SessionCookie>();
 
@@ -33,6 +34,7 @@ internal static class BrowserAuthentication
             return;
         }
 
+        services.AddSingleton(VerificationMailKeys.Load(builder.Configuration, settings));
         services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
         {
             options.Cookie.Name = CookieName;
