@@ -39,6 +39,13 @@ public sealed class DeliveryOutboxTests
         await AssertDeniedAsync(() => worker.Users.AnyAsync(token));
         await AssertDeniedAsync(() => worker.Set<PendingVerification>().Select(item => item.AccountId).ToListAsync(token));
         await AssertDeniedAsync(() => worker.Set<PendingVerification>().ExecuteDeleteAsync(token));
+        await AssertDeniedAsync(() => worker.Set<PendingPasswordReset>().Select(item => item.AccountId).ToListAsync(token));
+        await AssertDeniedAsync(() => worker.Set<PendingPasswordReset>().Select(item => item.ExpiresAt).ToListAsync(token));
+        await AssertDeniedAsync(() => worker.Set<PendingPasswordReset>().ExecuteDeleteAsync(token));
+        await AssertDeniedAsync(() => api.Set<PendingPasswordReset>().ExecuteUpdateAsync(
+            update => update.SetProperty(item => item.RequestedAt, DateTimeOffset.UtcNow), token));
+        await AssertDeniedAsync(() => worker.Set<OutboxEntry>().ExecuteUpdateAsync(
+            update => update.SetProperty(item => item.EmailKind, EmailKind.PasswordChanged), token));
         await AssertDeniedAsync(() => worker.DataProtectionKeys.AnyAsync(token));
         await AssertDeniedAsync(() => worker.Set<AuthenticationEvent>().AnyAsync(token));
         await AssertDeniedAsync(() => worker.Set<DeliveryReplay>().AnyAsync(token));

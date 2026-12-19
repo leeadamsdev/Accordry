@@ -1,6 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Security.Cryptography;
-using System.Text.Json;
 using Accordry.Persistence;
 using Accordry.Persistence.Authentication;
 using Accordry.Persistence.Messaging;
@@ -34,10 +32,9 @@ internal sealed class RegistrationEmail
 }
 
 internal sealed class EmailVerification(AccordryDbContext db, AuthSettings settings, UserManager<Account> manager,
-    IDataProtectionProvider protection, VerificationMailKeys mail)
+    IDataProtectionProvider protection, AccountMailKeys mail)
 {
-    private readonly ITimeLimitedDataProtector _links = protection.CreateProtector("Accordry.VerifyEmail.v1")
-        .ToTimeLimitedDataProtector();
+    private readonly AccountLinks _links = AccountLinks.Verification(protection);
 
     private DbSet<PendingVerification> Pending => db.Set<PendingVerification>();
 
@@ -48,12 +45,8 @@ internal sealed class EmailVerification(AccordryDbContext db, AuthSettings setti
         DateTimeOffset now = DateTimeOffset.UtcNow;
         DateTimeOffset expires = now.AddSeconds(settings.VerificationLifetimeSeconds);
         var id = Guid.CreateVersion7();
-        var ticket = new Ticket(account.Id, id, recipient, stamp);
-        var email = new VerificationEmail
-        {
-            Recipient = recipient,
-            Token = _links.Protect(JsonSerializer.Serialize(ticket), expires)
-        };
+        var ticket = new AccountLink(account.Id, id, recipient, stamp);
+        var email = AccountEmail.Verification(recipient, _links.Issue(ticket, expires));
         Pending.Add(new PendingVerification(account.Id, id, now, expires));
         email.Enqueue(db, mail.Keys, id, expires);
     }
@@ -89,7 +82,7 @@ internal sealed class EmailVerification(AccordryDbContext db, AuthSettings setti
 
     public async Task<bool> ConfirmAsync(VerifyEmailRequest request, CancellationToken token)
     {
-        Ticket? ticket = Read(request.Token);
+        AccountLink? ticket = _links.Read(request.Token);
         if (ticket is null)
         {
             return false;
@@ -124,18 +117,4 @@ internal sealed class EmailVerification(AccordryDbContext db, AuthSettings setti
         await transaction.CommitAsync(token);
         return true;
     }
-
-    private Ticket? Read(string value)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<Ticket>(_links.Unprotect(value));
-        }
-        catch (Exception error) when (error is CryptographicException or FormatException or JsonException)
-        {
-            return null;
-        }
-    }
-
-    private sealed record Ticket(Guid AccountId, Guid DeliveryId, string Email, string SecurityStamp);
 }

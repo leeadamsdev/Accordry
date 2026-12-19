@@ -16,7 +16,7 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219134900_PendingEmailVerification";
+    public override string LastMigrationId => "20261219144610_PasswordRecovery";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -148,6 +148,32 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("authentication_events", "accordry");
             });
 
+        modelBuilder.Entity("Accordry.Persistence.Authentication.PendingPasswordReset", b =>
+            {
+                b.Property<Guid>("AccountId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("account_id");
+
+                b.Property<Guid>("DeliveryId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("delivery_id");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("expires_at");
+
+                b.Property<DateTimeOffset>("RequestedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("requested_at");
+
+                b.HasKey("AccountId");
+
+                b.HasIndex("DeliveryId")
+                    .IsUnique();
+
+                b.ToTable("pending_password_resets", "accordry");
+            });
+
         modelBuilder.Entity("Accordry.Persistence.Authentication.PendingVerification", b =>
             {
                 b.Property<Guid>("AccountId")
@@ -233,6 +259,11 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("EmailDueAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("email_due_at");
+
+                b.Property<string>("EmailKind")
+                    .HasMaxLength(24)
+                    .HasColumnType("character varying(24)")
+                    .HasColumnName("email_kind");
 
                 b.Property<string>("EmailState")
                     .HasMaxLength(16)
@@ -364,6 +395,15 @@ partial class AccordryDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("UserId", "LoginProvider", "Name");
 
                 b.ToTable("account_tokens", "accordry");
+            });
+
+        modelBuilder.Entity("Accordry.Persistence.Authentication.PendingPasswordReset", b =>
+            {
+                b.HasOne("Accordry.Persistence.Authentication.Account", null)
+                    .WithOne()
+                    .HasForeignKey("Accordry.Persistence.Authentication.PendingPasswordReset", "AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Accordry.Persistence.Authentication.PendingVerification", b =>

@@ -57,7 +57,7 @@ public sealed class SmtpSenderTests
             TimeoutSeconds = 5
         };
         SmtpSender sender = await settings.CreateSenderAsync(timeout.Token);
-        Task<EmailOutcome> attempt = sender.SendAsync(Guid.NewGuid(), "alice@example.test", "test-token",
+        Task<EmailOutcome> attempt = sender.SendAsync(Guid.NewGuid(), AccountEmail.Verification("alice@example.test", "test-token"),
             DateTimeOffset.UtcNow.AddMinutes(5), timeout.Token);
         await Task.WhenAll(attempt, ServeAsync(timeout.Token));
         return await attempt;

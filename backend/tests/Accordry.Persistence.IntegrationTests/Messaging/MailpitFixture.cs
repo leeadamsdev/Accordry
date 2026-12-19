@@ -73,15 +73,36 @@ internal sealed class MailpitFixture(IContainer container) : IAsyncDisposable
         DateTimeOffset expires = now.AddMinutes(5);
         api.Add(account);
         api.Add(new PendingVerification(account.Id, id, now, expires));
-        var email = new VerificationEmail { Recipient = Recipient, Token = VerificationToken };
-        email.Enqueue(api, VerificationEmail.CreateKeyRing(Keys, readOnly: false), id, expires);
+        var email = AccountEmail.Verification(Recipient, VerificationToken);
+        email.Enqueue(api, AccountEmail.CreateKeyRing(Keys, readOnly: false), id, expires);
         await api.SaveChangesAsync(token);
         return id;
     }
 
+    public static async Task WaitForSubmissionAsync(AccordryDbContext db, Guid id, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var outbox = new DeliveryOutbox(db);
+        while (true)
+        {
+            DeliveryStatus? status = await outbox.FindAsync(id, timeout.Token);
+            Assert.NotNull(status);
+            Assert.NotEqual(DeliveryState.Failed, status.State);
+            if (status.EmailState is not (EmailState.Queued or EmailState.Sending))
+            {
+                Assert.Equal(EmailState.Accepted, status.EmailState);
+                Assert.Equal(1, status.EmailAttempts);
+                return;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), timeout.Token);
+        }
+    }
+
     public async Task AssertSingleMessageAsync(Guid id, CancellationToken token)
     {
-        using MimeMessage message = await ReadSingleMessageAsync(token);
+        using MimeMessage message = await ReadMessageAsync("Verify your Accordry email address", 1, token);
         Assert.Equal($"{id:N}@accordry.test", message.MessageId);
         Assert.Equal("no-reply@accordry.test", Assert.Single(message.From.Mailboxes).Address);
         Assert.Equal(Recipient, Assert.Single(message.To.Mailboxes).Address);
@@ -91,28 +112,41 @@ internal sealed class MailpitFixture(IContainer container) : IAsyncDisposable
         Assert.Contains($"href=\"{link}\"", message.HtmlBody, StringComparison.Ordinal);
     }
 
-    public async Task<string> ReadVerificationTokenAsync(Guid id, string recipient, CancellationToken token)
+    public Task<string> ReadVerificationTokenAsync(Guid id, string recipient, CancellationToken token)
     {
-        using MimeMessage message = await ReadSingleMessageAsync(token);
+        return ReadLinkAsync(id, recipient, "Verify your Accordry email address", "verify-email", token);
+    }
+
+    public Task<string> ReadResetTokenAsync(Guid id, string recipient, CancellationToken token)
+    {
+        return ReadLinkAsync(id, recipient, "Reset your Accordry password", "reset-password", token);
+    }
+
+    private async Task<string> ReadLinkAsync(Guid id, string recipient, string subject, string path, CancellationToken token)
+    {
+        using MimeMessage message = await ReadMessageAsync(subject, 1, token);
         Assert.Equal($"{id:N}@accordry.test", message.MessageId);
         Assert.Equal(recipient, Assert.Single(message.To.Mailboxes).Address);
-        const string prefix = "https://app.example.test/verify-email#token=";
+        string prefix = $"https://app.example.test/{path}#token=";
         Assert.NotNull(message.TextBody);
         string link = Assert.Single(message.TextBody.Split('\n', StringSplitOptions.TrimEntries),
             line => line.StartsWith(prefix, StringComparison.Ordinal));
         Assert.True(link.Length > prefix.Length);
+        Assert.Contains($"href=\"{link}\"", message.HtmlBody, StringComparison.Ordinal);
         return Uri.UnescapeDataString(link[prefix.Length..]);
     }
 
-    private async Task<MimeMessage> ReadSingleMessageAsync(CancellationToken token)
+    public async Task<MimeMessage> ReadMessageAsync(string subject, int expectedTotal, CancellationToken token)
     {
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
         {
             BaseAddress = new Uri($"http://127.0.0.1:{container.GetMappedPublicPort(8025)}/api/v1/")
         };
         using var list = JsonDocument.Parse(await http.GetStringAsync("messages", token));
-        Assert.Equal(1, list.RootElement.GetProperty("total").GetInt32());
-        string? key = list.RootElement.GetProperty("messages")[0].GetProperty("ID").GetString();
+        Assert.Equal(expectedTotal, list.RootElement.GetProperty("total").GetInt32());
+        JsonElement match = Assert.Single(list.RootElement.GetProperty("messages").EnumerateArray(),
+            item => item.GetProperty("Subject").GetString() == subject);
+        string? key = match.GetProperty("ID").GetString();
         await using Stream raw = await http.GetStreamAsync($"message/{key}/raw", token);
         return await MimeMessage.LoadAsync(raw, token);
     }

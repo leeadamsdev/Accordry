@@ -18,7 +18,10 @@ internal static class RuntimePrivileges
         var keys = new ObjectName([schema, new Ident("data_protection_keys")]);
         var audit = new ObjectName([schema, new Ident("authentication_events")]);
         var outbox = new GrantObjects.Tables([new ObjectName([schema, new Ident("delivery_outbox")])]);
-        var pending = new GrantObjects.Tables([new ObjectName([schema, new Ident("pending_verifications")])]);
+        var pending = new GrantObjects.Tables([
+            new ObjectName([schema, new Ident("pending_verifications")]),
+            new ObjectName([schema, new Ident("pending_password_resets")])
+        ]);
 
         await GrantAsync(new GrantObjects.Schema([new ObjectName(schema)]), [new Privilege.Usage()]);
         await GrantAsync(new GrantObjects.Tables([accounts]),

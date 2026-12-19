@@ -41,7 +41,7 @@ builder.Services.AddSingleton<DeliveryPublisher>();
 builder.Services.AddSingleton<DeliveryConsumer>();
 builder.Services.AddHostedService<DeliveryWorker>();
 builder.Services.AddSingleton(sender);
-builder.Services.AddSingleton(VerificationEmail.CreateKeyRing(new DirectoryInfo(smtp.KeyDirectory), readOnly: true));
+builder.Services.AddSingleton(AccountEmail.CreateKeyRing(new DirectoryInfo(smtp.KeyDirectory), readOnly: true));
 builder.Services.AddHostedService<EmailWorker>();
 builder.AddWorkerTelemetry();
 

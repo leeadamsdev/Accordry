@@ -30,7 +30,7 @@ internal sealed class SmtpSettings
             throw new InvalidOperationException("Smtp:KeyDirectory requires an existing absolute directory.");
         }
 
-        MailboxAddress from = VerificationTemplate.ParseMailbox(From)
+        MailboxAddress from = AccountEmailTemplate.ParseMailbox(From)
             ?? throw new InvalidOperationException("Smtp:From requires a single email address.");
         if (!Uri.TryCreate(PublicOrigin, UriKind.Absolute, out Uri? origin) || !origin.IsWellFormedOriginalString()
             || origin.Scheme != Uri.UriSchemeHttps || origin.Port == 0 || !HasOnlyAuthority(origin))

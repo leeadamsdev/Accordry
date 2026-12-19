@@ -1,4 +1,3 @@
-using Accordry.Persistence.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -10,18 +9,17 @@ public sealed class DeliveryOutbox(AccordryDbContext db)
 
     private DbSet<OutboxEntry> Entries => db.Set<OutboxEntry>();
 
-    private IQueryable<OutboxEntry> Replayable => Entries.Where(item => item.ExpiresAt > DateTimeOffset.UtcNow
+    private IQueryable<OutboxEntry> Replayable => EmailOutbox.CurrentDeliveries(db).Where(item => item.ExpiresAt > DateTimeOffset.UtcNow
         && (item.State == DeliveryState.Failed || item.EmailState == EmailState.Rejected
-            || item.EmailState == EmailState.Exhausted || item.EmailState == EmailState.Unreadable)
-        && (item.EmailState == null || db.Set<PendingVerification>().Any(active => active.DeliveryId == item.Id)));
+            || item.EmailState == EmailState.Exhausted || item.EmailState == EmailState.Unreadable));
 
     // The caller commits this row with its business change in the same SaveChanges transaction.
     public void Enqueue(Guid id, DateTimeOffset expiresAt)
     {
-        Enqueue(id, expiresAt, null);
+        Enqueue(id, expiresAt, null, null);
     }
 
-    internal void Enqueue(Guid id, DateTimeOffset expiresAt, byte[]? protectedEmail)
+    internal void Enqueue(Guid id, DateTimeOffset expiresAt, byte[]? protectedEmail, EmailKind? kind)
     {
         ArgumentOutOfRangeException.ThrowIfEqual(id, Guid.Empty);
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -32,6 +30,7 @@ public sealed class DeliveryOutbox(AccordryDbContext db)
             ExpiresAt = expiresAt.ToUniversalTime(),
             AvailableAt = now,
             ProtectedEmail = protectedEmail,
+            EmailKind = kind,
             EmailState = protectedEmail is null ? null : EmailState.Queued,
             EmailDueAt = protectedEmail is null ? null : expiresAt.ToUniversalTime(),
             State = DeliveryState.Pending
