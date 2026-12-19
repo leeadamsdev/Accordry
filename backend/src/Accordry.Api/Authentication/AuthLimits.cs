@@ -10,14 +10,16 @@ internal enum AuthOperation
     Register,
     Login,
     Verify,
-    Resend
+    Resend,
+    ForgotPassword,
+    ResetPassword
 }
 
 internal sealed class AuthLimits(IDatabase redis)
 {
     public Task<int> CheckAddressAsync(IPAddress address, AuthOperation operation, CancellationToken token)
     {
-        int limit = operation is AuthOperation.Register or AuthOperation.Resend ? 10 : 30;
+        int limit = operation is AuthOperation.Register or AuthOperation.Resend or AuthOperation.ForgotPassword ? 10 : 30;
         RedisKey key = $"accordry:limit:v1:{operation.ToString().ToLowerInvariant()}:{Digest(address.MapToIPv6().ToString())}";
         return EvaluateAsync(RedisScripts.RateLimit, key, limit, token);
     }
@@ -28,6 +30,8 @@ internal sealed class AuthLimits(IDatabase redis)
         {
             AuthOperation.Register => EvaluateAsync(RedisScripts.RateLimit, $"accordry:limit:v1:signup:{Digest(normalised)}", 5, token),
             AuthOperation.Resend => EvaluateAsync(RedisScripts.RateLimit, $"accordry:limit:v1:resend-email:{Digest(normalised)}", 1, token),
+            AuthOperation.ForgotPassword => EvaluateAsync(RedisScripts.RateLimit,
+                $"accordry:limit:v1:forgot-email:{Digest(normalised)}", 1, token),
             AuthOperation.Login => EvaluateAsync(RedisScripts.LoginAttempts, LoginKey(normalised), "reserve", token),
             _ => throw new ArgumentOutOfRangeException(nameof(operation))
         };

@@ -2,9 +2,7 @@ using System.Net;
 using Accordry.Persistence.Authentication;
 using Accordry.Persistence.IntegrationTests.Messaging;
 using Accordry.Persistence.Messaging;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using Xunit;
 using static Accordry.Persistence.IntegrationTests.Authentication.AuthHttp;
 
@@ -41,7 +39,7 @@ public sealed class EmailVerificationTests
         await using var first = new WorkerProcess(database, broker, inbox);
         await using var second = new WorkerProcess(database, broker, inbox);
         await Task.WhenAll(first.WaitUntilReadyAsync(token), second.WaitUntilReadyAsync(token));
-        await WaitForSubmissionAsync(db, pending.DeliveryId, token);
+        await MailpitFixture.WaitForSubmissionAsync(db, pending.DeliveryId, token);
         string code = await inbox.ReadVerificationTokenAsync(pending.DeliveryId, credentials.Email, token);
         await AssertSingleRedemptionAsync(client, api, csrf, code, credentials.Password, token);
         Assert.False(await db.Set<PendingVerification>().AnyAsync(token));
@@ -49,27 +47,6 @@ public sealed class EmailVerificationTests
         await LoginAsync(client, api.Second, credentials, token);
         await AssertGetAsync(client, api.First, "me", HttpStatusCode.OK, token);
         api.AssertLogsExclude(credentials.Email, credentials.Password, csrf, code);
-    }
-
-    private static async Task WaitForSubmissionAsync(AccordryDbContext db, Guid id, CancellationToken token)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(45));
-        var outbox = new DeliveryOutbox(db);
-        while (true)
-        {
-            DeliveryStatus? status = await outbox.FindAsync(id, timeout.Token);
-            Assert.NotNull(status);
-            Assert.NotEqual(DeliveryState.Failed, status.State);
-            if (status.EmailState is not (EmailState.Queued or EmailState.Sending))
-            {
-                Assert.Equal(EmailState.Accepted, status.EmailState);
-                Assert.Equal(1, status.EmailAttempts);
-                return;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(100), timeout.Token);
-        }
     }
 
     private static async Task AssertSingleRedemptionAsync(HttpClient client, AuthReplicas api, string csrf,
@@ -143,8 +120,9 @@ public sealed class EmailVerificationTests
         OutboxEntry queued = await db.Set<OutboxEntry>().SingleAsync(token);
         Assert.Equal(EmailState.Queued, queued.EmailState);
         byte[] payload = Assert.IsType<byte[]>(queued.ProtectedEmail);
-        var message = VerificationEmail.Open(VerificationEmail.CreateKeyRing(api.MailKeys, readOnly: true),
-            queued.Id, payload);
+        var message = AccountEmail.Open(AccountEmail.CreateKeyRing(api.MailKeys, readOnly: true),
+            queued.Id, payload, EmailKind.Verification);
+        Assert.NotNull(message.Token);
         Assert.Equal(pending.Email, message.Recipient);
         api.AssertLogsExclude(pending.Email, confirmed.Email, disabled.Email, message.Token, csrf);
     }
@@ -163,14 +141,13 @@ public sealed class EmailVerificationTests
         Credentials pending = await api.CreateAccountAsync(confirmed: false);
         await using AccordryDbContext db = postgres.CreateContext();
         Account legacy = await db.Users.SingleAsync(token);
-        var options = new PasswordHasherOptions();
-        options.IterationCount /= 2;
-        legacy.PasswordHash = new PasswordHasher<Account>(Options.Create(options)).HashPassword(legacy, pending.Password);
+        legacy.PasswordHash = pending.LegacyHash(legacy);
         await db.SaveChangesAsync(token);
         await AssertResendAcceptedAsync(client, api.Second, csrf, pending.Email, token);
         OutboxEntry queued = await db.Set<OutboxEntry>().SingleAsync(token);
-        var message = VerificationEmail.Open(VerificationEmail.CreateKeyRing(api.MailKeys, readOnly: true),
-            queued.Id, Assert.IsType<byte[]>(queued.ProtectedEmail));
+        var message = AccountEmail.Open(AccountEmail.CreateKeyRing(api.MailKeys, readOnly: true),
+            queued.Id, Assert.IsType<byte[]>(queued.ProtectedEmail), EmailKind.Verification);
+        Assert.NotNull(message.Token);
 
         // An unconfirmed legacy password must remain unusable even after the owner verifies the address.
         await AssertWriteAsync(client, api.Second, "login", csrf, HttpStatusCode.Unauthorized, token, pending);

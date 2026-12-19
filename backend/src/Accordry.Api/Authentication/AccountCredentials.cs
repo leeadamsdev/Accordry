@@ -85,15 +85,14 @@ internal sealed class AccountCredentials(UserManager<Account> manager, AccordryD
     public async Task<Account?> AuthenticateAsync(Credentials input)
     {
         Account? account = await manager.FindByEmailAsync(input.Email);
-        // Identity can rehash a matching legacy password and rotate the stamp on a rejected login.
-        if (account is not { EmailConfirmed: true, PasswordHash: not null })
+        // Identity can upgrade a legacy hash and invalidate pending links. Only allow that on an eligible login.
+        if (account is not { EmailConfirmed: true, PasswordHash: not null, SecurityStamp: not null }
+            || account.DisabledAt is not null || account.TwoFactorEnabled || await manager.IsLockedOutAsync(account))
         {
             absent.Verify(input.Password);
             return null;
         }
 
-        bool matches = await manager.CheckPasswordAsync(account, input.Password);
-        return matches && account.DisabledAt is null && account.SecurityStamp is not null
-            && !account.TwoFactorEnabled && !await manager.IsLockedOutAsync(account) ? account : null;
+        return await manager.CheckPasswordAsync(account, input.Password) ? account : null;
     }
 }

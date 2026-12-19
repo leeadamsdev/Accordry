@@ -1,3 +1,4 @@
+using Accordry.Persistence.Messaging;
 using Accordry.Worker.Email;
 using MimeKit;
 using Xunit;
@@ -15,7 +16,7 @@ public sealed class SmtpSettingsTests
     [InlineData("https://@app.example.test")]
     [InlineData("https://app.example.test/?return=other")]
     [InlineData("https://app.example.test/#token=other")]
-    public async Task OnlyAnHttpsOriginCanSupplyVerificationLinks(string origin)
+    public async Task OnlyAnHttpsOriginCanSupplyAccountLinks(string origin)
     {
         var settings = new SmtpSettings
         {
@@ -59,19 +60,25 @@ public sealed class SmtpSettingsTests
     [InlineData("alice")]
     public void OnlyOneBareMailboxIsAllowed(string address)
     {
-        Assert.Null(VerificationTemplate.ParseMailbox(address));
+        Assert.Null(AccountEmailTemplate.ParseMailbox(address));
     }
 
-    [Fact]
-    public void BothBodiesUseAnEscapedFragmentAndTheSameUtcExpiry()
+    [Theory]
+    [InlineData(EmailKind.Verification, "verify-email")]
+    [InlineData(EmailKind.PasswordReset, "reset-password")]
+    public void BothBodiesUseAnEscapedFragmentAndTheSameUtcExpiry(EmailKind kind, string path)
     {
         var id = Guid.NewGuid();
         var from = MailboxAddress.Parse("no-reply@accordry.test");
         var to = MailboxAddress.Parse("alice@example.test");
         var expiresAt = new DateTimeOffset(2026, 6, 15, 10, 30, 0, TimeSpan.FromHours(1));
-        using MimeMessage message = VerificationTemplate.Create(id, from, to, new Uri("https://app.example.test:8443"),
-            "a+/&b=<>#", expiresAt);
-        const string link = "https://app.example.test:8443/verify-email#token=a%2B%2F%26b%3D%3C%3E%23";
+        const string token = "a+/&b=<>#";
+        AccountEmail email = kind == EmailKind.Verification
+            ? AccountEmail.Verification(to.Address, token)
+            : AccountEmail.PasswordReset(to.Address, token);
+        using MimeMessage message = AccountEmailTemplate.Create(id, from, to, new Uri("https://app.example.test:8443"),
+            email, expiresAt);
+        string link = $"https://app.example.test:8443/{path}#token=a%2B%2F%26b%3D%3C%3E%23";
         const string expiry = "15 June 2026 at 09:30:00 UTC";
         Assert.Equal($"{id:N}@accordry.test", message.MessageId);
         Assert.Contains(link, message.TextBody, StringComparison.Ordinal);

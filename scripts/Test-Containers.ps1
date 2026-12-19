@@ -238,13 +238,23 @@ $originalPort = $env:ACCORDRY_PORT
 $originalInboxPort = $env:ACCORDRY_MAILPIT_PORT
 $originalOrigin = $env:ACCORDRY_PUBLIC_ORIGIN
 $originalRegistration = $env:ACCORDRY_REGISTRATION_ENABLED
+$originalRecovery = $env:ACCORDRY_PASSWORD_RECOVERY_ENABLED
+$originalResetLifetime = $env:ACCORDRY_PASSWORD_RESET_LIFETIME_SECONDS
 try {
     # Docker allocates the host port atomically, even for concurrent test runs.
     $env:ACCORDRY_PORT = '0'
     $env:ACCORDRY_MAILPIT_PORT = '0'
     $env:ACCORDRY_PUBLIC_ORIGIN = 'https://127.0.0.1:8443'
-    $env:ACCORDRY_REGISTRATION_ENABLED = 'false'
+    # Check the opt-in mappings without enabling account mail in the running stack.
+    $env:ACCORDRY_REGISTRATION_ENABLED = 'true'
+    $env:ACCORDRY_PASSWORD_RECOVERY_ENABLED = 'true'
+    $env:ACCORDRY_PASSWORD_RESET_LIFETIME_SECONDS = '900'
     $native = docker @compose --file (Join-Path $PSScriptRoot '../compose.native.yaml') config --format json | ConvertFrom-Json
+    $settings = $native.services.api.environment
+    if ($settings.Auth__RegistrationEnabled -ne 'true' -or $settings.Auth__PasswordRecoveryEnabled -ne 'true' -or
+        $settings.Auth__PasswordResetLifetimeSeconds -ne '900') {
+        throw 'Compose must forward registration, recovery and reset lifetime overrides to the API.'
+    }
     $ports = @($native.services.postgres.ports)
     if ($ports.Count -ne 1 -or $ports[0].host_ip -ne '127.0.0.1' -or $ports[0].target -ne 5432) {
         throw 'Expected a single loopback PostgreSQL binding for native development.'
@@ -254,6 +264,9 @@ try {
         throw 'Expected a single loopback Redis binding for native development.'
     }
 
+    $env:ACCORDRY_REGISTRATION_ENABLED = 'false'
+    $env:ACCORDRY_PASSWORD_RECOVERY_ENABLED = 'false'
+    $env:ACCORDRY_PASSWORD_RESET_LIFETIME_SECONDS = '1800'
     docker @compose build
     docker @compose run --rm --no-deps -T proxy haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg
     docker @compose up -d --no-build
@@ -367,5 +380,7 @@ finally {
         $env:ACCORDRY_MAILPIT_PORT = $originalInboxPort
         $env:ACCORDRY_PUBLIC_ORIGIN = $originalOrigin
         $env:ACCORDRY_REGISTRATION_ENABLED = $originalRegistration
+        $env:ACCORDRY_PASSWORD_RECOVERY_ENABLED = $originalRecovery
+        $env:ACCORDRY_PASSWORD_RESET_LIFETIME_SECONDS = $originalResetLifetime
     }
 }

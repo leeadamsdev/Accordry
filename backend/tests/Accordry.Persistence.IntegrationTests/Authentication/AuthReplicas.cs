@@ -11,12 +11,13 @@ using Accordry.Persistence.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Accordry.Persistence.IntegrationTests.Authentication;
 
 internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
-    int idleSeconds = 1800, int lifetimeSeconds = 43200, DirectoryInfo? mailKeys = null) : IAsyncDisposable
+    int idleSeconds = 1800, int lifetimeSeconds = 43200, DirectoryInfo? mailKeys = null, bool recoveryEnabled = false) : IAsyncDisposable
 {
     private readonly string _tlsPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pfx");
     private readonly bool _ownsMailKeys = mailKeys is null;
@@ -28,24 +29,25 @@ internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
     public DirectoryInfo MailKeys { get; } = mailKeys ?? Directory.CreateTempSubdirectory();
     private Uri[] Addresses { get; set; } = [];
 
-    public async Task StartAsync(CancellationToken token)
+    public async Task StartAsync(CancellationToken token, bool registrationEnabled = true)
     {
         ApiProcess.CreateTestCertificate(_tlsPath);
         await using AccordryDbContext db = postgres.CreateContext();
         await DatabaseMigration.ApplyAsync(db, postgres.Keys, token);
-        Dictionary<string, string> settings = CreateSettings();
+        Dictionary<string, string> settings = CreateSettings(registrationEnabled, recoveryEnabled);
         _processes.Add(new ApiProcess(postgres.ApiConnectionString, settings, _logs.Enqueue));
         _processes.Add(new ApiProcess(postgres.ApiConnectionString, settings, _logs.Enqueue));
         Addresses = await Task.WhenAll(_processes.Select(api => GetAuthAddressAsync(api, token)));
         Assert.NotEqual(First, Second);
     }
 
-    public async Task ReplaceFirstAsync(CancellationToken token, bool registrationEnabled = true)
+    public async Task ReplaceFirstAsync(CancellationToken token, bool registrationEnabled = true, bool? enableRecovery = null)
     {
         ApiProcess original = _processes[0];
         _processes.RemoveAt(0);
         await original.DisposeAsync();
-        var replacement = new ApiProcess(postgres.ApiConnectionString, CreateSettings(registrationEnabled), _logs.Enqueue);
+        Dictionary<string, string> settings = CreateSettings(registrationEnabled, enableRecovery ?? recoveryEnabled);
+        var replacement = new ApiProcess(postgres.ApiConnectionString, settings, _logs.Enqueue);
         _processes.Insert(0, replacement);
         Addresses[0] = await GetAuthAddressAsync(replacement, token);
     }
@@ -105,7 +107,7 @@ internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
         }
     }
 
-    private Dictionary<string, string> CreateSettings(bool registrationEnabled = true)
+    private Dictionary<string, string> CreateSettings(bool registrationEnabled, bool enableRecovery)
     {
         Dictionary<string, string> settings = redis.ApiSettings(postgres.CertificatePath);
         settings["Auth__IdleSeconds"] = idleSeconds.ToString(CultureInfo.InvariantCulture);
@@ -113,6 +115,15 @@ internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
         if (registrationEnabled)
         {
             settings["Auth__RegistrationEnabled"] = "true";
+        }
+
+        if (enableRecovery)
+        {
+            settings["Auth__PasswordRecoveryEnabled"] = "true";
+        }
+
+        if (registrationEnabled || enableRecovery)
+        {
             settings["Email__KeyDirectory"] = MailKeys.FullName;
         }
 
@@ -130,6 +141,13 @@ internal sealed class AuthReplicas(PostgresFixture postgres, RedisFixture redis,
 
 internal sealed record Credentials(string Email, string Password)
 {
+    public string LegacyHash(Account account)
+    {
+        var options = new PasswordHasherOptions();
+        options.IterationCount /= 2;
+        return new PasswordHasher<Account>(Options.Create(options)).HashPassword(account, Password);
+    }
+
     public static Credentials Generate()
     {
         return new Credentials($"{Guid.NewGuid():N}@example.test", Convert.ToHexString(RandomNumberGenerator.GetBytes(16)));

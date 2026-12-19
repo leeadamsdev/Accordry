@@ -62,7 +62,8 @@ internal static class ApiContract
         {
             schema.Required?.Remove("errors");
         }
-        else if (type == typeof(VerifyEmailRequest) && schema.Properties?["password"] is OpenApiSchema password)
+        else if ((type == typeof(VerifyEmailRequest) || type == typeof(ResetPasswordRequest))
+            && schema.Properties?["password"] is OpenApiSchema password)
         {
             // OpenAPI counts Unicode code points. The binding limit counts UTF-16 code units.
             password.MinLength = AccountCredentials.MinimumPasswordLength;

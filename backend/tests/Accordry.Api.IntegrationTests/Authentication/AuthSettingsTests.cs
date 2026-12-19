@@ -7,11 +7,13 @@ namespace Accordry.Api.IntegrationTests.Authentication;
 public sealed class AuthSettingsTests
 {
     [Fact]
-    public void DefaultsDisableRegistrationAndLimitSessions()
+    public void DefaultsDisableRegistrationAndRecoveryAndLimitSessions()
     {
         using var configuration = new ConfigurationManager();
         var settings = AuthSettings.Load(configuration);
         Assert.False(settings.RegistrationEnabled);
+        Assert.False(settings.PasswordRecoveryEnabled);
+        Assert.Equal(1800, settings.PasswordResetLifetimeSeconds);
         Assert.Equal(86400, settings.VerificationLifetimeSeconds);
         Assert.Equal(1800, settings.IdleSeconds);
         Assert.Equal(43200, settings.LifetimeSeconds);
@@ -27,15 +29,27 @@ public sealed class AuthSettingsTests
         Assert.Throws<InvalidOperationException>(() => AuthSettings.Load(configuration));
     }
 
-    [Fact]
-    public void EnablingRegistrationRequiresExplicitSharedMailKeys()
+    [Theory]
+    [InlineData("59")]
+    [InlineData("3601")]
+    public void PasswordResetLifetimeIsBounded(string seconds)
     {
         using var configuration = new ConfigurationManager();
-        configuration["Auth:RegistrationEnabled"] = "true";
+        configuration["Auth:PasswordResetLifetimeSeconds"] = seconds;
+        Assert.Throws<InvalidOperationException>(() => AuthSettings.Load(configuration));
+    }
+
+    [Theory]
+    [InlineData("Auth:RegistrationEnabled")]
+    [InlineData("Auth:PasswordRecoveryEnabled")]
+    public void EnablingEitherMailFlowRequiresExplicitSharedMailKeys(string setting)
+    {
+        using var configuration = new ConfigurationManager();
+        configuration[setting] = "true";
         var settings = AuthSettings.Load(configuration);
-        Assert.Throws<InvalidOperationException>(() => VerificationMailKeys.Load(configuration, settings));
+        Assert.Throws<InvalidOperationException>(() => AccountMailKeys.Load(configuration, settings));
         configuration["Email:KeyDirectory"] = ".";
-        Assert.Throws<InvalidOperationException>(() => VerificationMailKeys.Load(configuration, settings));
+        Assert.Throws<InvalidOperationException>(() => AccountMailKeys.Load(configuration, settings));
     }
 
     [Theory]

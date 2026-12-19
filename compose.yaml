@@ -175,6 +175,8 @@ services:
       Redis__PasswordFile: /run/redis/password
       Http__TrustedProxy: proxy
       Auth__RegistrationEnabled: "${ACCORDRY_REGISTRATION_ENABLED:-false}"
+      Auth__PasswordRecoveryEnabled: "${ACCORDRY_PASSWORD_RECOVERY_ENABLED:-false}"
+      Auth__PasswordResetLifetimeSeconds: "${ACCORDRY_PASSWORD_RESET_LIFETIME_SECONDS:-1800}"
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "8080"
 

@@ -4,16 +4,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Accordry.Persistence.Messaging;
 
-public sealed class EmailClaim(Guid id, Guid claimId, int attempt, DateTimeOffset expiresAt, byte[] encrypted)
+public sealed class EmailClaim(Guid id, Guid claimId, int attempt, DateTimeOffset expiresAt, byte[] encrypted, EmailKind kind)
 {
     public Guid Id { get; } = id;
     public Guid ClaimId { get; } = claimId;
     public int Attempt { get; } = attempt;
     public DateTimeOffset ExpiresAt { get; } = expiresAt;
 
-    public VerificationEmail Open(IDataProtectionProvider keys)
+    public AccountEmail Open(IDataProtectionProvider keys)
     {
-        return VerificationEmail.Open(keys, Id, encrypted);
+        return AccountEmail.Open(keys, Id, encrypted, kind);
     }
 }
 
@@ -22,6 +22,16 @@ public sealed class EmailOutbox(AccordryDbContext db, Action? onInterruptedSubmi
     private const int MaximumAttempts = 5;
     private DbSet<OutboxEntry> Entries => db.Set<OutboxEntry>();
 
+    // Pre-upgrade emails have no kind. Only link deliveries depend on a current challenge.
+    internal static IQueryable<OutboxEntry> CurrentDeliveries(AccordryDbContext db)
+    {
+        return db.Set<OutboxEntry>().Where(item => item.EmailState == null || item.EmailKind == EmailKind.PasswordChanged
+            || ((item.EmailKind == null || item.EmailKind == EmailKind.Verification)
+                && db.Set<PendingVerification>().Any(active => active.DeliveryId == item.Id))
+            || (item.EmailKind == EmailKind.PasswordReset
+                && db.Set<PendingPasswordReset>().Any(active => active.DeliveryId == item.Id)));
+    }
+
     public async Task<EmailClaim?> ClaimAsync(CancellationToken token)
     {
         // Before receipt the only deadline is payload expiry. Receipt makes the email due immediately.
@@ -29,7 +39,16 @@ public sealed class EmailOutbox(AccordryDbContext db, Action? onInterruptedSubmi
         {
             IQueryable<OutboxEntry> due = Entries.Where(item => item.EmailDueAt <= DateTimeOffset.UtcNow);
             var next = await due.OrderBy(item => item.EmailDueAt).ThenBy(item => item.Id)
-                .Select(item => new { item.Id, item.EmailState, item.EmailClaimId, item.EmailAttempts, item.ExpiresAt, item.ProtectedEmail })
+                .Select(item => new
+                {
+                    item.Id,
+                    item.EmailKind,
+                    item.EmailState,
+                    item.EmailClaimId,
+                    item.EmailAttempts,
+                    item.ExpiresAt,
+                    item.ProtectedEmail
+                })
                 .FirstOrDefaultAsync(token);
             if (next is null)
             {
@@ -38,11 +57,11 @@ public sealed class EmailOutbox(AccordryDbContext db, Action? onInterruptedSubmi
 
             IQueryable<OutboxEntry> current = due.Where(item => item.Id == next.Id
                 && item.EmailState == next.EmailState && item.EmailClaimId == next.EmailClaimId);
-            DbSet<PendingVerification> pending = db.Set<PendingVerification>();
+            IQueryable<OutboxEntry> eligible = CurrentDeliveries(db);
             var claimId = Guid.NewGuid();
             int changed = await current.Where(item => item.EmailState == EmailState.Queued &&
                     item.ReceivedAt != null && item.ExpiresAt > DateTimeOffset.UtcNow &&
-                    pending.Any(verification => verification.DeliveryId == item.Id))
+                    eligible.Any(active => active.Id == item.Id))
                 .ExecuteUpdateAsync(update => update
                     .SetProperty(item => item.EmailState, EmailState.Sending)
                     .SetProperty(item => item.EmailClaimId, claimId)
@@ -51,10 +70,11 @@ public sealed class EmailOutbox(AccordryDbContext db, Action? onInterruptedSubmi
             if (changed == 1)
             {
                 return new EmailClaim(next.Id, claimId, next.EmailAttempts + 1, next.ExpiresAt,
-                    next.ProtectedEmail ?? throw new InvalidOperationException("Missing verification email."));
+                    next.ProtectedEmail ?? throw new InvalidOperationException("Missing email payload."),
+                    next.EmailKind ?? EmailKind.Verification);
             }
 
-            if (await RetireAsync(current, pending, token) == 1 && next.EmailState == EmailState.Sending)
+            if (await RetireAsync(current, eligible, token) == 1 && next.EmailState == EmailState.Sending)
             {
                 onInterruptedSubmission?.Invoke();
             }
@@ -63,12 +83,12 @@ public sealed class EmailOutbox(AccordryDbContext db, Action? onInterruptedSubmi
         return null;
     }
 
-    private static Task<int> RetireAsync(IQueryable<OutboxEntry> current, DbSet<PendingVerification> pending,
+    private static Task<int> RetireAsync(IQueryable<OutboxEntry> current, IQueryable<OutboxEntry> eligible,
         CancellationToken token)
     {
         // A crashed sender may have reached the relay. Never let a replacement submit again.
         return current.Where(item => item.EmailState == EmailState.Sending || item.ExpiresAt <= DateTimeOffset.UtcNow ||
-                !pending.Any(verification => verification.DeliveryId == item.Id))
+                !eligible.Any(active => active.Id == item.Id))
             .ExecuteUpdateAsync(update => update
                 .SetProperty(item => item.EmailState, item => item.EmailState == EmailState.Sending
                     ? EmailState.Uncertain : item.ExpiresAt <= DateTimeOffset.UtcNow ? EmailState.Expired : EmailState.Superseded)

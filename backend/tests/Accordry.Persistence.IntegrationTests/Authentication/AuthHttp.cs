@@ -63,7 +63,7 @@ internal static class AuthHttp
     }
 
     public static async Task AssertWriteAsync(HttpClient client, Uri address, string route, string? csrf,
-        HttpStatusCode expected, CancellationToken token, object? credentials = null)
+        HttpStatusCode expected, CancellationToken token, object? credentials = null, string? expectedCode = null)
     {
         HttpMethod method = route.StartsWith("sessions", StringComparison.Ordinal) ? HttpMethod.Delete : HttpMethod.Post;
         using var request = new HttpRequestMessage(method, new Uri(address, route));
@@ -90,6 +90,10 @@ internal static class AuthHttp
             JsonElement problem = await response.Content.ReadFromJsonAsync<JsonElement>(token);
             Assert.Equal((int)expected, problem.GetProperty("status").GetInt32());
             Assert.False(string.IsNullOrEmpty(problem.GetProperty("code").GetString()));
+            if (expectedCode is not null)
+            {
+                Assert.Equal(expectedCode, problem.GetProperty("code").GetString());
+            }
         }
     }
 }

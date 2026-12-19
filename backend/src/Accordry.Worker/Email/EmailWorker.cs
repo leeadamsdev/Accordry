@@ -82,7 +82,7 @@ internal sealed partial class EmailWorker(IDbContextFactory<AccordryDbContext> c
 
     private async Task<EmailOutcome> SubmitAsync(EmailClaim claim, CancellationToken token)
     {
-        VerificationEmail email;
+        AccountEmail email;
         try
         {
             email = claim.Open(keys);
@@ -92,7 +92,7 @@ internal sealed partial class EmailWorker(IDbContextFactory<AccordryDbContext> c
             return EmailOutcome.Unreadable;
         }
 
-        return await sender.SendAsync(claim.Id, email.Recipient, email.Token, claim.ExpiresAt, token);
+        return await sender.SendAsync(claim.Id, email, claim.ExpiresAt, token);
     }
 
     [LoggerMessage(EventId = 2010, Level = LogLevel.Warning, Message = "Email submission {Outcome} on attempt {Attempt}.")]

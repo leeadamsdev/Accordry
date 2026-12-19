@@ -2,11 +2,11 @@
 
 [Start the stack](Infrastructure.md) and check `docker compose logs --tail 30 worker`. The worker logs `Delivery worker ready` after checking the outbox, declaring both queues and registering its consumer. API readiness is independent of RabbitMQ.
 
-API acceptance, broker confirmation, durable receipt and SMTP acceptance are separate events. If [registration or resend](Api.md#email-verification) returns 202 without mail, first check account eligibility and the cooldown. Worker readiness does not test SMTP or decrypt a queued email.
+If a request returned 202 but no mail arrived, check [eligibility and cooldowns](Api.md#throttling-and-outages), then [inspect delivery failures](#inspect-and-recover). Worker readiness does not test SMTP or decrypt queued mail. The API switches control requests only. Workers continue processing queued mail when the switches are off.
 
 ## Handoff
 
-1. Stage `DeliveryOutbox.Enqueue(id, expiresAt)` on the same `AccordryDbContext` as the business write. Commit them together before reporting acceptance. Use a unique delivery ID for each intent. A repeated insert fails the primary key constraint. Reconcile uncertain commits against the original intent before retrying.
+1. Stage account mail with [AccountEmail.Enqueue](../src/Accordry.Persistence/Messaging/AccountEmail.cs) on the business write's `AccordryDbContext`. Commit both before reporting acceptance. `DeliveryOutbox.Enqueue(id, expiresAt)` alone records a receipt-only delivery. Reusing a delivery ID violates the primary key. Reconcile an uncertain commit before retrying.
 2. A worker claims due work in PostgreSQL for 30 seconds. It publishes a persistent message to `accordry.delivery.v1` through the default exchange with mandatory routing and publisher confirms. Only the current claim can record the publish outcome.
 3. The consumer checks the envelope and the database record. It atomically records receipt before acknowledging. An acknowledgement lost after commit causes harmless redelivery. Receipt can win before the publisher records its confirmation.
 
@@ -29,13 +29,19 @@ Both queues are durable quorum queues on one local RabbitMQ node. Publisher and 
 | `Failed` | Eight attempts exhausted without receipt. A valid late receipt can still win before expiry. |
 | `Expired` | The deadline passed before receipt. No further publication or replay. |
 
-## Verification email
+## Account email
 
-`EmailVerification.Queue` stages the pending verification and encrypted outbox entry in the same transaction as registration or resend. The worker can submit a `Ready` email only while its delivery ID matches the account’s pending verification. Enqueuing the email alone leaves it ineligible.
+The outbox stores the email kind alongside the encrypted payload. The protection purpose binds the payload to its kind and delivery ID. A legacy email with no kind uses the original `Verification.v1` purpose. RabbitMQ still carries only the version and ID.
 
-The recipient and token are protected together under a purpose specific to the delivery ID. RabbitMQ carries only the version and ID. Duplicate broker deliveries cannot reset the SMTP state.
+| Kind | Submission and replay rules |
+| --- | --- |
+| `Verification` | Delivery ID must match the pending verification. Registration or resend commits both records together. |
+| `PasswordReset` | Delivery ID must match the pending reset. `PasswordResetRequests.TryQueueAsync` commits the replacement, audit event and encrypted email together. The database enforces a 60-second cooldown even after Redis restarts. |
+| `PasswordChanged` | A token-free notification queued in the reset transaction. It remains eligible for 24 hours independently of the consumed request. |
 
-Compose captures up to 100 messages at [127.0.0.1:8025](http://127.0.0.1:8025). The inbox is unauthenticated and visible to other local users. Use synthetic data only. HAProxy strips cookies, SMTP stays internal and Mailpit has no internet route. Recreating Mailpit discards the inbox. `ACCORDRY_PUBLIC_ORIGIN` overrides the default API HTTPS origin in links. Follow the [API redemption steps](Api.md#email-verification) to test without a frontend.
+Every kind requires a durable broker receipt before SMTP submission. The delivery deadline applies to both submission and replay. Duplicate broker deliveries cannot reset SMTP state. A failed notification does not undo a completed reset.
+
+Compose captures up to 100 messages at [127.0.0.1:8025](http://127.0.0.1:8025). The inbox is unauthenticated and visible to other local users. Use synthetic data only. HAProxy strips cookies, SMTP stays internal and Mailpit has no internet route. Recreating Mailpit discards the inbox. `ACCORDRY_PUBLIC_ORIGIN` overrides the default API HTTPS origin in links. Follow the [API redemption steps](Api.md#redeem-an-email-link) to test without a frontend.
 
 For an external relay, supply worker settings directly and provision network access to that relay. The default Compose worker has only internal networks.
 
@@ -45,7 +51,7 @@ For an external relay, supply worker settings directly and provision network acc
 | `Smtp__Security`, `Smtp__Port` | Mandatory `StartTls` on 587 by default, or `SslOnConnect` on 465. Override the port with 1–65535. Plaintext `Local` defaults to 1025 and only allows Mailpit or loopback without credentials. |
 | `Smtp__User` | For authenticated TLS, set the user and exactly one of `Smtp__PasswordFile` or `Smtp__Password`. Omit all three for an unauthenticated relay. |
 | `Smtp__PublicOrigin` | Trusted HTTPS origin with no credentials, path, query or fragment. Never derive it from a request. |
-| `Smtp__TimeoutSeconds` | 1–15, default 10 for the whole SMTP attempt, capped by link expiry |
+| `Smtp__TimeoutSeconds` | 1–15, default 10 for the whole SMTP attempt, capped by the delivery deadline |
 | `Smtp__KeyDirectory` | Existing absolute path to the shared mail key ring. Mount read-only for workers and writable at `Email__KeyDirectory` for API replicas. Restrict filesystem access and encrypt the storage. Keep this ring separate from API authentication keys. |
 
 Each worker submits one email at a time. Once the broker receipt is durable, SMTP can continue during a RabbitMQ outage.
@@ -60,7 +66,7 @@ Each worker submits one email at a time. Once the broker receipt is durable, SMT
 | `Expired` | The submission deadline passed. No replay. |
 | `Superseded` | The delivery was no longer current when claimed. An already in-flight message can still arrive, but the API rejects the old link. |
 
-Workers clear the encrypted payload on acceptance, uncertainty, detected supersession or expiry. Replayable failures retain it until expiry. Only current, unexpired verification deliveries can be replayed. Cleanup requires a running worker. Backups can contain older payloads.
+Workers clear the encrypted payload on acceptance, uncertainty, detected supersession or expiry. Replayable failures retain it until expiry. Cleanup requires a running worker. Backups can contain older payloads.
 
 ## Dead letters
 
@@ -80,7 +86,9 @@ $delivery = Read-Host 'Delivery ID'
 docker compose run --rm --no-deps migrator --delivery-status $delivery
 ```
 
-The list returns up to 50 replayable failures and uncertain submissions, oldest first. Pass the last delivery ID after `--delivery-failures` for the next page. An empty list does not rule out queued or in-flight work. Only replayable failures have a failure ID. Resolve the cause, obtain approval for the delivery and use its current failure ID. Supply a non-blank operator ID of at most 128 characters without control characters.
+The list returns up to 50 replayable failures and uncertain submissions, oldest first. Pass the last delivery ID after `--delivery-failures` for the next page. Queued and in-flight work is absent. A `Ready` delivery can still have failed SMTP. Check the separate `Email` line.
+
+Only a current, unexpired, replayable failure has a failure ID. A replaced link can still show `Rejected` without a failure ID. Never replay an `Uncertain` submission. Resolve the cause and obtain approval for the specific delivery before running the next block in the same shell. Use a non-blank operator ID of at most 128 characters without control characters.
 
 ```powershell
 $failure = Read-Host 'Failure ID'
@@ -88,12 +96,12 @@ $operatorId = Read-Host 'Operator ID'
 docker compose run --rm --no-deps migrator --replay-delivery $delivery $failure $operatorId
 ```
 
-Replay resets the attempt budget and appends an audit record in one transaction. The operator ID is a supplied audit label. Restrict access to the migrator and retain the authenticated operator's execution log. A repeated or stale command cannot reset a later failure. Recheck status after an interrupted command.
+Replay resets only the failed stage's attempt budget and appends an audit record atomically. It does not extend expiry or issue a new link. The operator ID is a supplied label. Restrict access to the migrator and retain the authenticated operator's execution log. Recheck status after an interrupted command. A stale failure ID cannot reset a later failure.
 
 Stop workers before restoring a database. Keep the restored installation isolated from live queues and external delivery until pending work has been reconciled. A database snapshot can predate a successful receipt or SMTP submission.
 
 ## Diagnostics
 
-Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an HTTPS collector base URL or loopback HTTP. Compare `delivery.pending.age` (seconds) with `delivery.queue.depth`, `delivery.dead.depth`, `delivery.publications`, `delivery.receipts` and `delivery.reconnects`. Queue snapshots exclude unacknowledged deliveries. A disconnected worker cannot refresh broker measurements. Check worker logs and the broker before interpreting a flat graph as an empty queue.
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` on the worker process to an HTTPS collector base URL or loopback HTTP. Compose does not forward it or provide a collector. Compare `delivery.pending.age` (seconds) with `delivery.queue.depth`, `delivery.dead.depth`, `delivery.publications`, `delivery.receipts` and `delivery.reconnects`. Queue snapshots exclude unacknowledged deliveries. A disconnected worker cannot refresh broker measurements. Check worker logs and the broker before interpreting a flat graph as an empty queue.
 
 `delivery.pending.age` measures the oldest unexpired delivery awaiting broker receipt. It excludes the SMTP backlog. Inspect `delivery.smtp` traces and `delivery.smtp.attempts` by outcome for submission. A crash can prevent telemetry export. Use `--delivery-status` to check the durable record.

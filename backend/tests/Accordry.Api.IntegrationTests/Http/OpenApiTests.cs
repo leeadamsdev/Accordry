@@ -52,19 +52,28 @@ public sealed class OpenApiTests
         JsonElement components = document.GetProperty("components");
         JsonElement schemas = components.GetProperty("schemas");
         Assert.False(schemas.GetProperty("RegistrationEmail").GetProperty("properties").TryGetProperty("password", out _));
-        JsonElement password = schemas.GetProperty("VerifyEmailRequest").GetProperty("properties").GetProperty("password");
-        Assert.Equal(15, password.GetProperty("minLength").GetInt32());
-        Assert.Equal(128, password.GetProperty("maxLength").GetInt32());
+        foreach (string type in new[] { "VerifyEmailRequest", "ResetPasswordRequest" })
+        {
+            JsonElement fields = schemas.GetProperty(type).GetProperty("properties");
+            Assert.Equal(4096, fields.GetProperty("token").GetProperty("maxLength").GetInt32());
+            JsonElement password = fields.GetProperty("password");
+            Assert.Equal(15, password.GetProperty("minLength").GetInt32());
+            Assert.Equal(128, password.GetProperty("maxLength").GetInt32());
+        }
         JsonElement scheme = components.GetProperty("securitySchemes").GetProperty("session");
         Assert.Equal("cookie", scheme.GetProperty("in").GetString());
         Assert.Equal("__Host-Accordry", scheme.GetProperty("name").GetString());
         JsonElement paths = document.GetProperty("paths");
-        JsonElement login = paths.GetProperty("/api/v1/auth/login").GetProperty("post");
-        Assert.False(login.TryGetProperty("security", out _));
-        JsonElement header = Assert.Single(login.GetProperty("parameters").EnumerateArray());
-        Assert.Equal("X-CSRF-Token", header.GetProperty("name").GetString());
-        Assert.True(header.GetProperty("required").GetBoolean());
-        Assert.True(login.GetProperty("responses").GetProperty("429").GetProperty("headers").TryGetProperty("Retry-After", out _));
+        foreach (string route in new[] { "login", "forgot-password", "reset-password" })
+        {
+            JsonElement post = paths.GetProperty($"/api/v1/auth/{route}").GetProperty("post");
+            Assert.False(post.TryGetProperty("security", out _));
+            JsonElement header = Assert.Single(post.GetProperty("parameters").EnumerateArray());
+            Assert.Equal("X-CSRF-Token", header.GetProperty("name").GetString());
+            Assert.True(header.GetProperty("required").GetBoolean());
+            Assert.True(post.GetProperty("responses").GetProperty("429").GetProperty("headers").TryGetProperty("Retry-After", out _));
+        }
+
         JsonElement sessions = paths.GetProperty("/api/v1/auth/sessions");
         foreach (string method in new[] { "get", "delete" })
         {

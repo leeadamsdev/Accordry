@@ -49,6 +49,14 @@ public sealed class AccordryDbContext(DbContextOptions<AccordryDbContext> option
             entry.HasOne<Account>().WithOne().HasForeignKey<PendingVerification>(item => item.AccountId);
             entry.HasIndex(item => item.DeliveryId).IsUnique();
         });
+        builder.Entity<PendingPasswordReset>(entry =>
+        {
+            entry.ToTable("pending_password_resets");
+            entry.HasKey(item => item.AccountId);
+            entry.Property(item => item.AccountId).ValueGeneratedNever();
+            entry.HasOne<Account>().WithOne().HasForeignKey<PendingPasswordReset>(item => item.AccountId);
+            entry.HasIndex(item => item.DeliveryId).IsUnique();
+        });
         builder.Entity<AuthenticationEvent>(entry =>
         {
             entry.ToTable("authentication_events");

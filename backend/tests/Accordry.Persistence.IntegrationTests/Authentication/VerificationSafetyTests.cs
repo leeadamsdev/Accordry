@@ -125,7 +125,10 @@ public sealed class VerificationSafetyTests
     {
         byte[]? payload = await db.Set<OutboxEntry>().Where(item => item.Id == id).Select(item => item.ProtectedEmail).SingleAsync(token);
         Assert.NotNull(payload);
-        return VerificationEmail.Open(VerificationEmail.CreateKeyRing(api.MailKeys, readOnly: true), id, payload).Token;
+        var email = AccountEmail.Open(AccountEmail.CreateKeyRing(api.MailKeys, readOnly: true),
+            id, payload, EmailKind.Verification);
+        Assert.NotNull(email.Token);
+        return email.Token;
     }
 
     private static async Task AssertInvalidAsync(HttpClient client, Uri address, string csrf, string code, string password,

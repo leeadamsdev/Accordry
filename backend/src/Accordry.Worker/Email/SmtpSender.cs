@@ -11,8 +11,7 @@ namespace Accordry.Worker.Email;
 internal sealed class SmtpSender(string host, int port, SecureSocketOptions security, NetworkCredential? credentials,
     MailboxAddress from, Uri origin, TimeSpan timeout)
 {
-    public async Task<EmailOutcome> SendAsync(Guid id, string recipient, string verificationToken,
-        DateTimeOffset expiresAt, CancellationToken token)
+    public async Task<EmailOutcome> SendAsync(Guid id, AccountEmail email, DateTimeOffset expiresAt, CancellationToken token)
     {
         TimeSpan remaining = expiresAt - DateTimeOffset.UtcNow;
         if (remaining <= TimeSpan.Zero)
@@ -20,7 +19,7 @@ internal sealed class SmtpSender(string host, int port, SecureSocketOptions secu
             return EmailOutcome.Expired;
         }
 
-        if (VerificationTemplate.ParseMailbox(recipient) is not { } mailbox)
+        if (AccountEmailTemplate.ParseMailbox(email.Recipient) is not { } mailbox)
         {
             return EmailOutcome.Rejected;
         }
@@ -28,7 +27,7 @@ internal sealed class SmtpSender(string host, int port, SecureSocketOptions secu
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(remaining < timeout ? remaining : timeout);
         using var client = new SmtpClient { Timeout = (int)timeout.TotalMilliseconds };
-        using MimeMessage message = VerificationTemplate.Create(id, from, mailbox, origin, verificationToken, expiresAt);
+        using MimeMessage message = AccountEmailTemplate.Create(id, from, mailbox, origin, email, expiresAt);
         var request = new Submission(message, expiresAt, deadline.Token);
         try
         {
@@ -62,7 +61,7 @@ internal sealed class SmtpSender(string host, int port, SecureSocketOptions secu
             deadline.ThrowIfCancellationRequested();
             if (DateTimeOffset.UtcNow >= expiresAt)
             {
-                throw new TimeoutException("Verification link expired before submission.");
+                throw new TimeoutException("Email expired before submission.");
             }
 
             _started = true;

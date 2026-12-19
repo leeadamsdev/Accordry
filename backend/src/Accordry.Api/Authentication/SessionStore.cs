@@ -9,7 +9,12 @@ internal sealed record SessionInfo(string Id, bool Current, DateTime CreatedAt, 
 // The browser must present a protected cookie. The public session ID alone never authenticates a request.
 internal sealed record Session(Guid AccountId, string Stamp, string Id)
 {
-    public RedisKey Key => $"accordry:session:v1:{AccountId:N}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Stamp)))}";
+    public RedisKey Key => KeyFor(AccountId, Stamp);
+
+    public static RedisKey KeyFor(Guid accountId, string stamp)
+    {
+        return $"accordry:session:v1:{accountId:N}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)))}";
+    }
 }
 
 internal sealed class SessionStore(IDatabase redis, AuthSettings settings)
@@ -37,9 +42,9 @@ internal sealed class SessionStore(IDatabase redis, AuthSettings settings)
         return await redis.HashDeleteAsync(session.Key, id).WaitAsync(token);
     }
 
-    public async Task RevokeAllAsync(Session session, CancellationToken token)
+    public async Task RevokeAllAsync(Guid accountId, string stamp, CancellationToken token)
     {
-        await redis.KeyDeleteAsync(session.Key).WaitAsync(token);
+        await redis.KeyDeleteAsync(Session.KeyFor(accountId, stamp)).WaitAsync(token);
     }
 
     private Task<RedisResult> EvaluateAsync(string operation, Session session, CancellationToken token)

@@ -27,6 +27,12 @@ internal static class AuthenticationEndpoints
         auth.MapPost("/resend-verification", ResendAsync).AllowAnonymous().WithName("ResendVerification")
             .WithSummary("Request a fresh verification link. The response does not disclose account eligibility.")
             .Produces(202).WithAuthErrors(anonymous: true, hasBody: true);
+        auth.MapPost("/forgot-password", ForgotPasswordAsync).AllowAnonymous().WithName("ForgotPassword")
+            .WithSummary("Request a password reset email without disclosing account eligibility.")
+            .Produces(202).WithAuthErrors(anonymous: true, hasBody: true);
+        auth.MapPost("/reset-password", ResetPasswordAsync).AllowAnonymous().WithName("ResetPassword")
+            .WithSummary("Redeem a single-use reset link and revoke existing sessions without signing in.")
+            .Produces(204).WithAuthErrors(anonymous: true, hasBody: true);
         auth.MapPost("/login", LoginAsync).AllowAnonymous().WithName("Login")
             .WithSummary("Start a new browser session and replace any current session.")
             .Produces<AccountInfo>().WithAuthErrors(hasBody: true);
@@ -92,12 +98,9 @@ internal static class AuthenticationEndpoints
             return rejection;
         }
 
-        if (!AccountCredentials.IsValidPassword(input.Password))
+        if (ValidatePassword(input.Password) is { } invalid)
         {
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["password"] = ["Use 15–128 characters, including at least one non-whitespace character."]
-            });
+            return invalid;
         }
 
         if (await verification.ConfirmAsync(input, token))
@@ -125,6 +128,59 @@ internal static class AuthenticationEndpoints
 
         await verification.ResendAsync(normalised, token);
         return Results.Accepted();
+    }
+
+    private static async Task<IResult> ForgotPasswordAsync(ForgotPasswordRequest input, HttpContext context, AuthSettings settings,
+        AccountCredentials credentials, PasswordRecovery recovery, AuthLimits limits, CancellationToken token)
+    {
+        if (!settings.PasswordRecoveryEnabled)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        string normalised = credentials.NormaliseEmail(input.Email);
+        if (await LimitAsync(context, limits, normalised, AuthOperation.ForgotPassword, token) is { } rejection)
+        {
+            return rejection;
+        }
+
+        await recovery.RequestAsync(normalised, token);
+        return Results.Accepted();
+    }
+
+    private static async Task<IResult> ResetPasswordAsync(ResetPasswordRequest input, HttpContext context, AuthSettings settings,
+        PasswordRecovery recovery, AuthLimits limits, CancellationToken token)
+    {
+        if (!settings.PasswordRecoveryEnabled)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (await LimitAsync(context, limits, null, AuthOperation.ResetPassword, token) is { } rejection)
+        {
+            return rejection;
+        }
+
+        if (ValidatePassword(input.Password) is { } invalid)
+        {
+            return invalid;
+        }
+
+        if (await recovery.ResetAsync(input, token))
+        {
+            return Results.NoContent();
+        }
+
+        await ApiProblemWriter.WriteResponseAsync(context, 400, "invalid_password_reset_token");
+        return Results.Empty;
+    }
+
+    private static IResult? ValidatePassword(string password)
+    {
+        return AccountCredentials.IsValidPassword(password) ? null : Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["password"] = ["Use 15–128 characters, including at least one non-whitespace character."]
+        });
     }
 
     private static async Task<IResult> LoginAsync(Credentials input, HttpContext context, SessionCookie cookie,
@@ -231,7 +287,7 @@ internal static class AuthenticationEndpoints
     {
         Session session = cookie.Current;
         await audit.RecordAsync("revoke_all", "authorised", session.AccountId, token);
-        await sessions.RevokeAllAsync(session, token);
+        await sessions.RevokeAllAsync(session.AccountId, session.Stamp, token);
         await context.SignOutAsync();
         return Results.NoContent();
     }

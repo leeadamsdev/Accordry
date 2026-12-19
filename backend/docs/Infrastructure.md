@@ -16,16 +16,19 @@ Expect healthy PostgreSQL, Redis, RabbitMQ and Mailpit, `migrator` exited with c
 | Listener | Default | Port override |
 | --- | --- | --- |
 | API, with TLS terminated at HAProxy | `https://127.0.0.1:8443` | `ACCORDRY_PORT` |
-| [Mailpit inbox](Messaging.md#verification-email), local testing only | `http://127.0.0.1:8025` | `ACCORDRY_MAILPIT_PORT` |
+| [Mailpit inbox](Messaging.md#account-email), local testing only | `http://127.0.0.1:8025` | `ACCORDRY_MAILPIT_PORT` |
 
-Registration is off by default. To exercise [email verification](Api.md#email-verification) locally, use a synthetic address and run the following in the same shell. Compose recreates the API replicas when the setting changes.
+[Registration](Api.md#email-verification) and [password recovery](Api.md#password-recovery) are independently disabled by default. For a local round trip, use a synthetic address, enable both in the same shell and verify the account before requesting a reset.
 
 ```powershell
 $env:ACCORDRY_REGISTRATION_ENABLED = 'true'
+$env:ACCORDRY_PASSWORD_RECOVERY_ENABLED = 'true'
 docker compose up -d
 ```
 
-Set the variable to `'false'` and repeat `docker compose up -d` to disable registration. A restart alone does not apply environment changes. If Docker allocates a random API port (`ACCORDRY_PORT=0`), set `ACCORDRY_PUBLIC_ORIGIN` to a valid HTTPS origin before startup. The worker rejects port zero.
+Set either variable to `'false'` and repeat `docker compose up -d`. Compose recreates the API replicas. A restart alone keeps their old settings. These switches do not stop the worker or cancel queued mail.
+
+For a random API port (`ACCORDRY_PORT=0`), set `ACCORDRY_PUBLIC_ORIGIN` to a valid HTTPS origin before startup. The worker rejects port zero. Use a fixed port for links that must point back to this stack.
 
 [Readiness](Api.md#diagnose-a-running-instance) can return 503 until HAProxy admits a replica. This check trusts the project's certificate for one client only.
 
@@ -40,7 +43,7 @@ finally {
 }
 ```
 
-For persistent 503s, inspect `docker compose logs --tail 50 postgres redis migrator api proxy`. Check port bindings and the TLS volume if the proxy exited. If `/api/v1/auth/csrf` returns 403 after replacing the proxy, restart the API replicas to refresh the trusted proxy address. For other 403s check [CSRF and registration](Api.md#browser-authentication).
+For persistent 503s, inspect `docker compose logs --tail 50 postgres redis migrator api proxy`. Check port bindings and the TLS volume if the proxy exited. If `/api/v1/auth/csrf` returns 403 after replacing the proxy, run `docker compose restart api` to refresh its trusted address. For other 403s check [CSRF and feature switches](Api.md#browser-authentication).
 
 Run `docker compose down` before switching modes. **Adding `--volumes` deletes the database, keys and credentials.**
 
@@ -53,7 +56,7 @@ For a database restore, stop the worker and API traffic. Restore into an isolate
 - **HAProxy** uses a separate one-year localhost certificate. To renew, stop the stack with `docker compose down`, remove only this project's `proxy-tls` volume, restart and recreate pinned clients.
 - **Redis** shares its internal network and `redis-password` volume only with API replicas. A restart preserves the password but signs everyone out and resets rate limits. Its 128 MiB limit rejects writes that require more memory. A successful readiness ping does not guarantee write capacity.
 - **RabbitMQ** keeps node state and both credentials in `rabbitmq-data`. Each boot imports [permissions](../../infrastructure/rabbitmq/start.sh) and copies only the worker password into `rabbitmq-password`. The API has no broker network or credentials. The bootstrap user `accordry` has no resource grants.
-- **Email** uses an independent `mail-keys` volume for queued recipients and verification tokens. Treat these files as secrets. Protect backups separately from the database and restore the matching keys before resuming submissions. Mailpit has no persistent inbox volume.
+- **Email** uses an independent `mail-keys` volume for queued recipients and link tokens. Protect these keys separately from database backups and restore the matching keys before resuming submissions. Mailpit has no persistent inbox volume.
 
 ## Native API
 
@@ -110,7 +113,7 @@ Check [readiness](https://localhost:5080/health/ready) and [OpenAPI](https://loc
 
 API command-line arguments override environment variables, which override [appsettings.json](../src/Accordry.Api/appsettings.json). The migrator reads only environment variables. Compose only forwards settings defined in [compose.yaml](../../compose.yaml). All three .NET processes require `Database__Host` and exactly one of `Database__Password` or `Database__PasswordFile`. Compose mounts each role's password read-only at `/run/credentials/password`.
 
-The worker requires [SMTP and mail keys](Messaging.md#verification-email) even when registration is disabled. Set `RabbitMQ__Host` and exactly one of `RabbitMQ__Password` or `RabbitMQ__PasswordFile`. Compose mounts the latter read-only at `/run/rabbitmq/password`. Outside Compose, provision `accordry_worker` as a PostgreSQL login before migration and as a separate RabbitMQ user in the `accordry` virtual host. Use distinct credentials and match the [broker permissions](../../infrastructure/rabbitmq/start.sh). The default exchange can route to every queue in the virtual host.
+The worker requires [SMTP and mail keys](Messaging.md#account-email) even when both API switches are off. Set `RabbitMQ__Host` and exactly one of `RabbitMQ__Password` or `RabbitMQ__PasswordFile`. Compose mounts the latter read-only at `/run/rabbitmq/password`. Outside Compose, provision `accordry_worker` as a PostgreSQL login before migration and as a separate RabbitMQ user in the `accordry` virtual host. Use distinct credentials and match the [broker permissions](../../infrastructure/rabbitmq/start.sh). The default exchange can route to every queue in the virtual host.
 
 The API requires `Redis__Host` and exactly one of `Redis__Password` or `Redis__PasswordFile`. Compose mounts the latter read-only at `/run/redis/password`. For external Redis, match the [ACL](../../infrastructure/redis/start.sh) before upgrading the API. Sessions use [HSETEX](https://redis.io/docs/latest/commands/hsetex/) for per-browser expiry and require Redis 8 or later. A successful PING alone cannot verify these permissions.
 
@@ -134,24 +137,31 @@ The API requires `Redis__Host` and exactly one of `Redis__Password` or `Redis__P
 | `Http__TrustedProxy` | Unset | Compose resolves `proxy` at startup. Restart API replicas if its address changes. |
 | `Auth__RegistrationEnabled` | `false` | Compose reads `ACCORDRY_REGISTRATION_ENABLED`. Enables registration and resend. |
 | `Auth__VerificationLifetimeSeconds` | 86400 | 60–86400. Affects newly issued links only. |
-| `Email__KeyDirectory` | Unset | Required when registration is enabled. Absolute, existing shared directory. API replicas need write access. Mount the same keys read-only for workers at `Smtp__KeyDirectory`. |
+| `Auth__PasswordRecoveryEnabled` | `false` | Compose reads `ACCORDRY_PASSWORD_RECOVERY_ENABLED`. Enables both recovery endpoints independently of registration. |
+| `Auth__PasswordResetLifetimeSeconds` | 1800 | 60–3600. Compose reads `ACCORDRY_PASSWORD_RESET_LIFETIME_SECONDS`. Affects newly issued links only. |
+| `Email__KeyDirectory` | Unset | Required when registration or recovery is enabled. Absolute, existing shared directory. API replicas need write access. Mount the same keys read-only for workers at `Smtp__KeyDirectory`. |
 | `Auth__IdleSeconds` / `Auth__LifetimeSeconds` | 1800 / 43200 | 1 ≤ idle ≤ lifetime ≤ 604800. Use identical values on all replicas. |
 
 Set `DataProtection__CertificatePath` on the migrator and every replica to the same restricted, passwordless PFX with a current RSA private key of at least 2048 bits. Only the local Compose migrator uses `DataProtection__LocalCertificatePath` instead to allow generation. Supplying both settings to the migrator fails startup.
 
 ## Schema changes
 
-Use the migrator for upgrades. It serialises migrations, checks that `accordry_migrator` owns the `accordry` schema, applies [runtime grants](../src/Accordry.Migrator/Migrations/RuntimePrivileges.cs) and initialises the [key ring](../src/Accordry.Migrator/DataProtection/KeyRingBootstrap.cs). A failed key check can follow committed schema changes. Recover the certificate and rerun the migrator.
+1. Apply migrations through `PasswordRecovery` before upgrading APIs or workers. The migrator serialises upgrades, checks schema ownership, applies [runtime grants](../src/Accordry.Migrator/Migrations/RuntimePrivileges.cs) and initialises the [key ring](../src/Accordry.Migrator/DataProtection/KeyRingBootstrap.cs). A key check can fail after schema changes commit. Recover the matching certificate and rerun the migrator.
+2. Upgrade **all workers** before enabling password recovery. Older workers treat recovery mail as superseded and erase its payload. New workers can process existing verification mail. If upgrading from receipt-only workers, keep registration disabled until the upgrade is complete.
+3. Deploy all API replicas with matching settings. Check write permissions, both key rings and delivery with a synthetic account before opening traffic. Readiness can pass without the audit table or write access.
+4. For rollback, disable recovery everywhere and keep compatible workers until outstanding deliveries are reconciled. Retain the expanded schema and mail keys. Disabling registration still allows [verification](Api.md#email-verification).
 
-`accordry_api` can read, insert and update accounts, read and insert protected keys and only insert authentication events and outbox records. It has no grants on claims, logins, tokens or migration history. `accordry_worker` can read the outbox and update delivery state. It cannot read accounts or keys.
+### Runtime access and audit
 
-Apply migrations through `PendingEmailVerification` before starting the worker. The API may read, insert and remove pending records. Workers can read only their delivery IDs. Each unconfirmed account has at most one pending record. A resend replaces it, verification or account deletion removes it, and otherwise expired metadata remains until replaced.
+- `accordry_api` reads, inserts and updates accounts, reads and inserts protected keys and can only insert audit and outbox rows. It has no grants on claims, logins, tokens or migration history.
+- The API can read, insert and delete pending verifications and resets. Each table holds one row at most per account. Consumption, replacement or account deletion removes the row. Expiry alone does not. `accordry_worker` reads only delivery IDs from these tables. It reads the outbox and updates delivery state and encrypted payloads, with no access to accounts or authentication keys.
+- Registration and reset commit their account, link, audit and email changes together. Reset rotates the security stamp. If Redis cleanup fails, the old sessions remain unusable until expiry.
+- Login and explicit revocation write an `authorised` event before creating or removing the Redis session. This records the decision even if the session change fails or the target is missing. Rate limits and session renewal run independently. Failed login events omit the account ID.
+- `accordry.authentication_events` stores an event ID, UTC instant, action, outcome and optional account ID. Events survive account deletion and are included in backups. Set retention and operator access before production. There is no automatic purge.
 
-Keep registration off until all APIs and workers have been upgraded. Old clients must move password selection to [verification](Api.md#email-verification). For rollback, disable registration, stop workers and retain the expanded schema, mail keys and queued messages. A receipt-only worker cannot schedule SMTP.
+Forgot-password targets at least 250 ms for accepted lookups. All lookups require the reset table. Slow transactions can still reveal timing differences, and write-only failures can affect eligible addresses alone.
 
-API readiness can pass without the audit table. Account creation and its audit event commit together. Login and explicit session revocation require a successful audit write before the session change. An `authorised` event records the decision even if Redis subsequently fails or the target session is missing. Rate limits and session renewal run independently.
-
-`accordry.authentication_events` stores the event ID, UTC instant, action, outcome and an optional account ID. Failed logins omit the account ID. The migrator owns the table. Events survive account removal and are included in database backups. There is no automatic purge. Set retention and operator access before production.
+### EF tooling
 
 Check model drift without a running database through the [design-time factory](../src/Accordry.Migrator/Migrations/DesignTimeFactory.cs).
 
@@ -179,7 +189,7 @@ dotnet test --project backend/tests/Accordry.Persistence.IntegrationTests -c Rel
 pwsh -NoProfile -File scripts/Test-Containers.ps1 -Scan
 ```
 
-Testcontainers covers populated upgrades, concurrent migrations, role permissions, dump/restore and email verification with two API processes and two workers. The Compose script uses a disposable project with registration disabled. It checks HTTPS routing, authentication failures, service isolation and recovery, then removes its containers, project images, volumes and networks.
+Testcontainers covers populated upgrades, concurrent migrations, role permissions, dump/restore, verification and password recovery. Two API processes and two workers exercise competing redemptions, session revocation and Mailpit delivery. The Compose script checks opt-in settings, then runs a disposable stack with registration and recovery disabled. It verifies HTTPS routing, authentication failures, isolation and recovery before removing its containers, project images, volumes and networks.
 
 `-Scan` runs Trivy on all eight images. It reports high and critical findings and fails on those with an available fix, unsupported operating systems or missing inventory. Review unfixed findings even when the command succeeds. Omit `-Scan` for a smoke test.
 

@@ -85,10 +85,10 @@ function Test-ProxyAuthentication {
         $request.Dispose()
     }
 
-    foreach ($route in 'register', 'resend-verification', 'login', 'verify-email') {
+    foreach ($route in 'register', 'resend-verification', 'forgot-password', 'reset-password', 'login', 'verify-email') {
         $fields = @{ email = 'probe@example.test' }
-        if ($route -eq 'verify-email') { $fields = @{ token = 'invalid' } }
-        if ($route -in 'login', 'verify-email') { $fields.password = [guid]::NewGuid().ToString('N') }
+        if ($route -in 'verify-email', 'reset-password') { $fields = @{ token = 'invalid' } }
+        if ($route -in 'login', 'verify-email', 'reset-password') { $fields.password = [guid]::NewGuid().ToString('N') }
         $body = $fields | ConvertTo-Json
         $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, "/api/v1/auth/$route")
         $response = $null
@@ -107,5 +107,5 @@ function Test-ProxyAuthentication {
             $request.Dispose()
         }
     }
-    Write-Host 'Verified CSRF, disabled registration and resend, invalid links and sign-in rejection through HAProxy.'
+    Write-Host 'Verified CSRF, disabled registration, resend and recovery, invalid links and sign-in rejection through HAProxy.'
 }

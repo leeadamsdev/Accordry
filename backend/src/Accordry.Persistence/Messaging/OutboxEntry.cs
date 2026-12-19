@@ -20,6 +20,13 @@ public enum ReceiptResult
     Unknown
 }
 
+public enum EmailKind
+{
+    Verification,
+    PasswordReset,
+    PasswordChanged
+}
+
 public sealed record DeliveryClaim(Guid Id, Guid ClaimId, int Attempt, DateTimeOffset ExpiresAt);
 
 public sealed record DeliveryStatus(Guid Id, DeliveryState State, int Attempts, DateTimeOffset CreatedAt,
@@ -42,6 +49,7 @@ internal sealed class OutboxEntry
 
     // Broker redelivery never resets the separate SMTP attempt budget.
     public byte[]? ProtectedEmail { get; init; }
+    public EmailKind? EmailKind { get; init; }
     public EmailState? EmailState { get; init; }
     public int EmailAttempts { get; init; }
     public Guid? EmailClaimId { get; init; }
@@ -55,6 +63,7 @@ internal sealed class OutboxEntry
             entry.Property(item => item.Id).ValueGeneratedNever();
             entry.Property(item => item.State).HasConversion<string>().HasMaxLength(16);
             entry.Property(item => item.EmailState).HasConversion<string>().HasMaxLength(16);
+            entry.Property(item => item.EmailKind).HasConversion<string>().HasMaxLength(24);
             entry.Property(item => item.EmailAttempts).HasDefaultValue(0).ValueGeneratedNever();
             entry.HasIndex(item => new { item.EmailDueAt, item.Id });
             entry.HasIndex(item => new { item.AvailableAt, item.Id });
